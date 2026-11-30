@@ -1,90 +1,88 @@
 # Devialet for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/custom-components/hacs)
+[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+[![Validate](https://github.com/eaugum/HA-Devialet/actions/workflows/validate.yaml/badge.svg)](https://github.com/eaugum/HA-Devialet/actions/workflows/validate.yaml)
 
-This custom integration for Home Assistant allows you to control your Devialet speaker via IP Control API. It provides full control of your speaker's playback, volume, source selection, and sound settings.
+Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant over the local Devialet IP Control API. No cloud account needed.
 
 ## Features
 
-- Media playback control (play, pause, stop)
-- Volume control
-- Source selection
-- Equalizer control with presets and custom settings
-- Night mode control
-- System reboot (requires DOS >= 2.16)
-- System power off
-- Device information (firmware version, serial number, local IP)
+- Media player: play, pause, next and previous track, volume, mute, source selection and cover art
+- Equalizer presets as sound modes (Flat, Voice, Custom), plus custom low and high gain
+- Night mode switch, if the speaker supports it
+- Restart button (DOS 2.16 or newer)
+- Power off (turning off the media player)
+- Sensors for playback state and stream info (codec and lossless)
+- Speakers that can't be reached show as unavailable
+- You can change the IP address without removing the integration
 
 ## Installation
 
-### HACS (Recommended)
+### HACS (recommended)
 
-1. Make sure [HACS](https://hacs.xyz/) is installed in your Home Assistant instance
-2. Add this repository as a custom repository in HACS:
-   - Go to HACS > Integrations
-   - Click the three dots in the upper right corner
-   - Select "Custom repositories"
-   - Add the URL of this repository and select "Integration" as the category
-3. Search for "Devialet" in HACS and install it
-4. Restart Home Assistant
+1. In HACS, open the three-dot menu and choose **Custom repositories**.
+2. Add `https://github.com/eaugum/HA-Devialet` with the category **Integration**.
+3. Install **Devialet** and restart Home Assistant.
 
-### Manual Installation
+### Manual
 
-1. Copy the `custom_components/devialet` directory to your Home Assistant's `custom_components` directory
-2. Restart Home Assistant
+Copy `custom_components/devialet` into your Home Assistant `custom_components` folder and restart.
 
 ## Configuration
 
-After installation:
+1. Go to **Settings → Devices & services → Add integration** and search for **Devialet**.
+2. Enter the speaker's IP address.
 
-1. Go to Home Assistant > Settings > Devices & Services
-2. Click "+ Add Integration" and search for "Devialet"
-3. Enter the IP address of your Devialet speaker
-4. Complete the setup
+To change the IP address later, open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**.
 
-## Services
+## Entities
 
-The integration provides the following services:
+| Entity | Notes |
+| --- | --- |
+| `media_player.<name>` | Main entity. Turning it off powers off the system. |
+| `switch.<name>_night_mode` | Only created if the speaker supports night mode. |
+| `button.<name>_restart` | Only created on DOS 2.16 or newer. |
+| `sensor.<name>_playback_state` | `playing`, `paused`, … |
+| `sensor.<name>_stream_info` | Codec, e.g. `aac` or `flac (Lossless)`. |
+| `sensor.<name>_volume`, `_artist`, `_track`, `_album` | Duplicates of the media player attributes. Disabled by default for new installs. |
 
-- `devialet_play`: Start playback
-- `devialet_pause`: Pause playback
-- `devialet_stop`: Stop playback
-- `devialet_volume_set`: Set volume level (0-100)
-- `devialet_volume_mute`: Mute/unmute
-- `devialet_volume_up`: Increase volume
-- `devialet_volume_down`: Decrease volume
-- `devialet_select_source`: Select input source
-- `devialet_set_equalizer`: Set equalizer preset or custom settings
-- `devialet_set_night_mode`: Enable/disable night mode
-- `devialet_reboot_system`: Reboot the Devialet system (requires DOS >= 2.16)
-- `devialet_power_off_system`: Power off the Devialet system
+The media player also has these attributes: `firmware_version`, `reboot_supported`, `eq_preset`, `eq_low`, `eq_high`, `audio_codec`, `audio_lossless`, `source_device` and `local_ip`.
 
-## Media Player Card
+## Actions
 
-The integration adds a media player card to Home Assistant with the following features:
+Use the standard `media_player.*` actions for playback, volume, source and sound mode. The integration adds these actions, which target a Devialet media player:
 
-- Play/pause/stop controls
-- Volume control
-- Source selection
-- Equalizer control
-- Night mode toggle
-- Reboot button (if firmware version >= 2.16)
-- Power off button
-- Device information display (firmware version, serial number, local IP)
+| Action | Fields |
+| --- | --- |
+| `devialet.set_night_mode` | `night_mode`: true/false |
+| `devialet.set_eq_preset` | `preset`: `flat`, `voice` or `custom` |
+| `devialet.set_custom_eq` | `low`, `high`: −12 to 12 dB |
+| `devialet.power_off_system` | — |
+| `devialet.reboot_system` | — (requires DOS 2.16 or newer) |
+
+```yaml
+action: devialet.set_custom_eq
+target:
+  entity_id: media_player.living_room
+data:
+  low: 3
+  high: -1.5
+```
 
 ## Requirements
 
-- Home Assistant 2024.1.0 or later
-- Devialet speaker with DOS firmware
-- For reboot functionality: DOS firmware version 2.16.0 or later
+- Home Assistant 2024.11 or newer
+- A Devialet speaker on the same network, with IP Control
 
 ## Limitations
 
-- The speaker cannot be powered on via the API after using the power off function
-- Reboot functionality requires DOS firmware version 2.16.0 or later
+- After a power off, the speaker can't be turned on again over the network.
+- Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
 
-## Entities Created
+## Development
 
-### Media Player
-
-- `
+```sh
+pip install -r requirements_test.txt ruff
+ruff check custom_components tests
+pytest
+```

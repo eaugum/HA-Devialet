@@ -1,0 +1,241 @@
+"""Setup, entities, availability and services."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import aiohttp
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.devialet.const import (
+    API_CURRENT_SOURCE,
+    API_DEVICES_CURRENT,
+    API_EQUALIZER,
+    API_NIGHT_MODE,
+    API_PLAY_SOURCE,
+    API_SYSTEM_REBOOT,
+    API_SYSTEMS_CURRENT,
+    API_VOLUME,
+    DOMAIN,
+)
+from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from .conftest import BASE, mock_device
+
+PLAYER = "media_player.living_room"
+
+
+async def _setup(hass, aioclient_mock, entry, state) -> None:
+    mock_device(aioclient_mock, state)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _posts(aioclient_mock: AiohttpClientMocker) -> list[tuple[str, object]]:
+    return [
+        (str(url).removeprefix(BASE), data)
+        for method, url, data, _ in aioclient_mock.mock_calls
+        if method == "POST"
+    ]
+
+
+async def test_setup_creates_entities(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    state = hass.states.get(PLAYER)
+    assert state.state == "playing"
+    assert state.attributes["volume_level"] == 0.42
+    assert state.attributes["media_title"] == "Song"
+    assert state.attributes["source"] == "Spotify Connect"
+    assert state.attributes["source_list"] == ["Spotify Connect", "AirPlay", "Optical"]
+    assert state.attributes["sound_mode"] == "Flat"
+    assert state.attributes["sound_mode_list"] == ["Flat", "Voice", "Custom"]
+    assert state.attributes["entity_picture"]
+    assert state.attributes["reboot_supported"] is True
+
+    features = state.attributes["supported_features"]
+    assert features & MediaPlayerEntityFeature.TURN_OFF
+    assert not features & MediaPlayerEntityFeature.TURN_ON
+    assert not features & MediaPlayerEntityFeature.BROWSE_MEDIA
+
+    assert hass.states.get("switch.living_room_night_mode").state == "off"
+    assert hass.states.get("button.living_room_restart") is not None
+    assert hass.states.get("sensor.living_room_playback_state").state == "playing"
+    assert hass.states.get("sensor.living_room_stream_info").state == "aac"
+
+
+async def test_unique_ids_are_unchanged(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    """Unique IDs match 1.1.0 so existing entities survive the upgrade."""
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    registry = er.async_get(hass)
+    eid = config_entry.entry_id
+    assert registry.async_get(PLAYER).unique_id == eid
+    assert registry.async_get("switch.living_room_night_mode").unique_id == f"{eid}_night_mode"
+    assert registry.async_get("sensor.living_room_volume").unique_id == f"{eid}_volume"
+
+
+@pytest.mark.parametrize("version", ["2.9.0", "2.15.4"])
+async def test_old_firmware_has_no_restart(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, version
+) -> None:
+    """2.9.0 must not count as >= 2.16.0 (it did with string comparison)."""
+    device_state[API_DEVICES_CURRENT]["release"] = {"canonicalVersion": version}
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    assert hass.states.get("button.living_room_restart") is None
+    assert hass.states.get(PLAYER).attributes["reboot_supported"] is False
+
+    with pytest.raises(HomeAssistantError, match="2.16"):
+        await hass.services.async_call(
+            DOMAIN, "reboot_system", {"entity_id": PLAYER}, blocking=True
+        )
+    assert _posts(aioclient_mock) == []
+
+
+async def test_no_night_mode_switch_without_feature(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    device_state[API_SYSTEMS_CURRENT]["availableFeatures"] = []
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    assert hass.states.get("switch.living_room_night_mode") is None
+
+
+async def test_not_ready_when_unreachable(
+    hass: HomeAssistant, aioclient_mock, config_entry
+) -> None:
+    aioclient_mock.get(f"{BASE}{API_DEVICES_CURRENT}", exc=aiohttp.ClientError())
+    aioclient_mock.get(f"{BASE}{API_SYSTEMS_CURRENT}", exc=aiohttp.ClientError())
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_unavailable_when_device_goes_away(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    assert hass.states.get(PLAYER).state == "playing"
+
+    aioclient_mock.clear_requests()
+    for endpoint in device_state:
+        aioclient_mock.get(f"{BASE}{endpoint}", exc=aiohttp.ClientError())
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(PLAYER).state == STATE_UNAVAILABLE
+
+    # Comes back, and device info is re-read (it may have been updated).
+    device_state[API_DEVICES_CURRENT]["release"] = {"canonicalVersion": "2.17.0"}
+    mock_device(aioclient_mock, device_state)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=22))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(PLAYER)
+    assert state.state == "playing"
+    assert state.attributes["firmware_version"] == "2.17.0"
+
+
+async def test_idle_when_no_current_source(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    """An error from one endpoint means 'nothing there', not 'device down'."""
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    aioclient_mock.clear_requests()
+    for endpoint, body in device_state.items():
+        if endpoint == API_CURRENT_SOURCE:
+            aioclient_mock.get(f"{BASE}{endpoint}", json={"error": {"code": "NoCurrentSource"}})
+        else:
+            aioclient_mock.get(f"{BASE}{endpoint}", json=body)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(PLAYER)
+    assert state.state == "idle"
+    assert "media_title" not in state.attributes
+    assert hass.states.get("sensor.living_room_playback_state").state == "unknown"
+
+
+async def test_commands(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    for endpoint in (API_VOLUME, API_EQUALIZER, API_NIGHT_MODE, API_SYSTEM_REBOOT,
+                     API_PLAY_SOURCE.format(source_id="src-airplay")):
+        aioclient_mock.post(f"{BASE}{endpoint}", json={})
+
+    async def call(domain, service, data):
+        await hass.services.async_call(domain, service, data, blocking=True)
+
+    await call("media_player", "volume_set", {"entity_id": PLAYER, "volume_level": 0.29})
+    await call("media_player", "select_source", {"entity_id": PLAYER, "source": "AirPlay"})
+    await call("media_player", "select_sound_mode", {"entity_id": PLAYER, "sound_mode": "Voice"})
+    await call(DOMAIN, "set_custom_eq", {"entity_id": PLAYER, "low": 3, "high": -1.5})
+    await call(DOMAIN, "set_night_mode", {"entity_id": PLAYER, "night_mode": True})
+    await call("button", "press", {"entity_id": "button.living_room_restart"})
+
+    assert _posts(aioclient_mock) == [
+        (API_VOLUME, {"volume": 29}),
+        (API_PLAY_SOURCE.format(source_id="src-airplay"), {}),
+        (API_EQUALIZER, {"preset": "voice"}),
+        (API_EQUALIZER, {"preset": "custom", "customEqualization": {"low": {"gain": 3.0}, "high": {"gain": -1.5}}}),
+        (API_NIGHT_MODE, {"nightMode": "on"}),
+        (API_SYSTEM_REBOOT, {}),
+    ]
+
+
+async def test_command_error_is_reported(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    aioclient_mock.post(f"{BASE}{API_VOLUME}", json={"error": {"code": "Busy"}})
+    with pytest.raises(HomeAssistantError, match="Busy"):
+        await hass.services.async_call(
+            "media_player", "volume_set",
+            {"entity_id": PLAYER, "volume_level": 0.5}, blocking=True,
+        )
+
+
+async def test_services_only_hit_targeted_device(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    """Calling a service on one speaker must not touch another."""
+    other_host = "192.168.1.51"
+    mock_device(aioclient_mock, device_state)
+    for endpoint, body in device_state.items():
+        if endpoint == API_DEVICES_CURRENT:
+            body = {**body, "deviceId": "other", "deviceName": "Kitchen"}
+        aioclient_mock.get(f"http://{other_host}{endpoint}", json=body)
+    config_entry.add_to_hass(hass)
+    other = MockConfigEntry(domain=DOMAIN, unique_id="other", data={"host": other_host})
+    other.add_to_hass(hass)
+    # Setting up one entry sets up the domain, which loads both.
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert other.state is ConfigEntryState.LOADED
+
+    aioclient_mock.post(f"http://{other_host}{API_EQUALIZER}", json={})
+    aioclient_mock.post(f"{BASE}{API_EQUALIZER}", json={})
+    await hass.services.async_call(
+        DOMAIN, "set_eq_preset",
+        {"entity_id": "media_player.kitchen", "preset": "voice"}, blocking=True,
+    )
+    posts = [str(url) for m, url, _, _ in aioclient_mock.mock_calls if m == "POST"]
+    assert posts == [f"http://{other_host}{API_EQUALIZER}"]
+
+
+async def test_unload(hass: HomeAssistant, aioclient_mock, config_entry, device_state) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED

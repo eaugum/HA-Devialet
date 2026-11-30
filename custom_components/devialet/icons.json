@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "sensor": {
+      "volume": { "default": "mdi:volume-high" },
+      "playback_state": { "default": "mdi:play-circle-outline" },
+      "artist": { "default": "mdi:account-music" },
+      "track": { "default": "mdi:music-note" },
+      "album": { "default": "mdi:album" },
+      "stream_info": { "default": "mdi:information-outline" }
+    },
+    "switch": {
+      "night_mode": { "default": "mdi:weather-night" }
+    }
+  },
+  "services": {
+    "set_night_mode": { "service": "mdi:weather-night" },
+    "set_eq_preset": { "service": "mdi:equalizer" },
+    "set_custom_eq": { "service": "mdi:tune-vertical" },
+    "power_off_system": { "service": "mdi:power" },
+    "reboot_system": { "service": "mdi:restart" }
+  }
+}

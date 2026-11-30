@@ -1,122 +1,134 @@
-"""Config flow for Devialet IP Control integration."""
+"""Config flow for Devialet IP Control."""
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 import voluptuous as vol
 
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
-from homeassistant.exceptions import HomeAssistantError
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
-    DOMAIN,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    MANUFACTURER,
+    MAX_SCAN_INTERVAL,
+    MIN_SCAN_INTERVAL,
 )
-from .devialet_api import DevialetAPI
+from .devialet_api import DevialetAPI, DevialetConnectionError, DevialetError
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_DATA_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_HOST): str,
-    }
-)
-
-STEP_OPTIONS_SCHEMA = vol.Schema(
-    {
-        vol.Optional(
-            CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
-        ): vol.All(vol.Coerce(int), vol.Range(min=5, max=60)),
-    }
-)
+HOST_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
 
 
-async def validate_input(hass: HomeAssistant, data: dict) -> dict:
-    """Validate the user input allows us to connect."""
-    host = data[CONF_HOST]
-    
-    # Create API instance
-    api = DevialetAPI(host)
-    
-    # Test connection by fetching device info
-    device_info = await hass.async_add_executor_job(api.get_device_info)
-    
-    if not device_info:
-        raise CannotConnect
-    
-    # Return device info for creating the config entry
-    return {
-        "title": device_info.get("model", "Devialet Speaker"),
-        "device_id": device_info.get("deviceId", "unknown"),
-    }
+async def _async_probe(hass: HomeAssistant, host: str) -> tuple[str, str]:
+    """Return (unique_id, title) for the device at host."""
+    api = DevialetAPI(host, async_get_clientsession(hass))
+    info = await api.get_device_info()
+    unique_id = info.get("deviceId") or info.get("serial") or host
+    title = info.get("deviceName") or info.get("model") or MANUFACTURER
+    return unique_id, title
 
 
-class DevialetConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class DevialetConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Devialet IP Control."""
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: Optional[Dict[str, Any]] = None) -> FlowResult:
-        """Handle the initial step."""
-        errors = {}
-        
+    async def _async_try_probe(
+        self, host: str, errors: dict[str, str]
+    ) -> tuple[str, str] | None:
+        try:
+            return await _async_probe(self.hass, host)
+        except DevialetConnectionError:
+            errors["base"] = "cannot_connect"
+        except DevialetError:
+            errors["base"] = "invalid_response"
+        except Exception:
+            _LOGGER.exception("Unexpected error probing %s", host)
+            errors["base"] = "unknown"
+        return None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the speaker's address."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            try:
-                info = await validate_input(self.hass, user_input)
-                
-                # Check if device already exists
-                await self.async_set_unique_id(info["device_id"])
-                self._abort_if_unique_id_configured()
-                
-                return self.async_create_entry(
-                    title=info["title"],
-                    data=user_input,
-                )
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-        
+            host = user_input[CONF_HOST].strip()
+            if probed := await self._async_try_probe(host, errors):
+                unique_id, title = probed
+                await self.async_set_unique_id(unique_id)
+                self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+                return self.async_create_entry(title=title, data={CONF_HOST: host})
+
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_DATA_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(HOST_SCHEMA, user_input),
             errors=errors,
         )
-    
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the address of an existing speaker."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            if probed := await self._async_try_probe(host, errors):
+                await self.async_set_unique_id(probed[0])
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_HOST: host}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                HOST_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+        )
+
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
-        """Get the options flow for this handler."""
-        return DevialetOptionsFlowHandler(config_entry)
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
+        return DevialetOptionsFlow()
 
 
-class DevialetOptionsFlowHandler(config_entries.OptionsFlow):
+class DevialetOptionsFlow(OptionsFlow):
     """Handle Devialet options."""
 
-    def __init__(self, config_entry):
-        """Initialize options flow."""
-        super().__init__()
-        self._config_entry = config_entry
-
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Manage the options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            return self.async_create_entry(data=user_input)
 
-        options = {
-            vol.Optional(
-                CONF_SCAN_INTERVAL,
-                default=self._config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5, max=60)),
-        }
-
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(options))
-
-
-class CannotConnect(HomeAssistantError):
-    """Error to indicate we cannot connect."""
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
