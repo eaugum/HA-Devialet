@@ -31,7 +31,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .conftest import BASE, mock_device
+from .conftest import BASE, mock_device, wait_for_poll
 
 PLAYER = "media_player.living_room"
 
@@ -145,14 +145,14 @@ async def test_unavailable_when_device_goes_away(
     for endpoint in device_state:
         aioclient_mock.get(f"{BASE}{endpoint}", exc=aiohttp.ClientError())
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await wait_for_poll(hass)
     assert hass.states.get(PLAYER).state == STATE_UNAVAILABLE
 
     # Comes back, and device info is re-read (it may have been updated).
     device_state[API_DEVICES_CURRENT]["release"] = {"canonicalVersion": "2.17.0"}
     mock_device(aioclient_mock, device_state)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=22))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await wait_for_poll(hass)
     state = hass.states.get(PLAYER)
     assert state.state == "playing"
     assert state.attributes["firmware_version"] == "2.17.0"
@@ -170,7 +170,7 @@ async def test_idle_when_no_current_source(
         else:
             aioclient_mock.get(f"{BASE}{endpoint}", json=body)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await wait_for_poll(hass)
     state = hass.states.get(PLAYER)
     assert state.state == "idle"
     assert "media_title" not in state.attributes

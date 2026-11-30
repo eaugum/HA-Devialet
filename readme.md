@@ -7,6 +7,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 
 ## Features
 
+- Changes on the speaker show up in Home Assistant right away (push notifications), with polling as a fallback
 - Media player: play, pause, next and previous track, volume, mute, source selection and cover art
 - Equalizer presets as sound modes (Flat, Voice, Custom), plus custom low and high gain
 - Night mode switch, if the speaker supports it
@@ -32,7 +33,7 @@ Copy `custom_components/devialet` into your Home Assistant `custom_components` f
 1. Go to **Settings → Devices & services → Add integration** and search for **Devialet**.
 2. Enter the speaker's IP address.
 
-To change the IP address later, open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**.
+To change the IP address later, open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. The interval only applies while push notifications are down; while they are connected, the integration polls once a minute as a fallback.
 
 ## Entities
 

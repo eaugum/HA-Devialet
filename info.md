@@ -2,6 +2,7 @@
 
 Control a Devialet speaker over the local IP Control API.
 
+- Changes on the speaker show up right away (push notifications), with polling as a fallback
 - Media player with playback, volume, source, cover art and EQ presets as sound modes
 - Night mode switch, plus Reboot (DOS 2.16+) and Power off buttons under Configuration
 - Actions for night mode, EQ presets, custom EQ, power off and reboot

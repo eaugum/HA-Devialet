@@ -9,21 +9,51 @@ from typing import Any
 from awesomeversion import AwesomeVersion, AwesomeVersionException
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, FEATURE_NIGHT_MODE, REBOOT_MIN_VERSION
+from .const import (
+    API_CURRENT_SOURCE,
+    API_DEVICES_CURRENT,
+    API_EQUALIZER,
+    API_NIGHT_MODE,
+    API_SOURCES,
+    API_SYSTEMS_CURRENT,
+    API_VOLUME,
+    DOMAIN,
+    FEATURE_NIGHT_MODE,
+    PUSH_SCAN_INTERVAL,
+    REBOOT_MIN_VERSION,
+)
 from .devialet_api import DevialetAPI, DevialetApiError, DevialetConnectionError
 
 _LOGGER = logging.getLogger(__name__)
+
+# Seconds between attempts to reconnect the notification websocket
+RECONNECT_MIN = 5
+RECONNECT_MAX = 60
+
+# Endpoints whose notifications replace a key of the coordinator data
+PUSHED_DATA = {
+    API_CURRENT_SOURCE: "playback",
+    API_VOLUME: "volume",
+    API_SOURCES: "sources",
+    API_NIGHT_MODE: "night_mode",
+    API_EQUALIZER: "equalizer",
+}
+PUSHED_INFO = (API_DEVICES_CURRENT, API_SYSTEMS_CURRENT)
 
 type DevialetConfigEntry = ConfigEntry[DevialetCoordinator]
 
 
 class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Polls one Devialet device.
+    """Keeps the state of one Devialet device.
 
-    Device and system info rarely change, so they are fetched at setup and
+    The device pushes changes over a websocket (async_listen). Polling stays
+    as a fallback: slow while push is connected, at the configured interval
+    while it isn't. Polling also decides whether the device is available.
+
+    Device and system info rarely change, so polling fetches them at setup and
     again whenever the device comes back after being unreachable (it may have
     been updated). Everything else is fetched on every poll, in parallel.
     """
@@ -48,12 +78,61 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
         self.device_info: dict[str, Any] = {}
         self.system_info: dict[str, Any] = {}
+        self.push_connected = False
+        self._scan_interval = timedelta(seconds=scan_interval)
 
     async def async_fetch_static_info(self) -> None:
         """Fetch device and system info. Raises DevialetError on failure."""
         self.device_info, self.system_info = await asyncio.gather(
             self.api.get_device_info(), self.api.get_system_info()
         )
+
+    async def async_listen(self) -> None:
+        """Apply push notifications until cancelled, reconnecting as needed."""
+        delay = RECONNECT_MIN
+        while True:
+            try:
+                await self.api.listen_notifications(
+                    (*PUSHED_INFO, *PUSHED_DATA),
+                    self._on_push_connected,
+                    self._on_notification,
+                )
+            except DevialetConnectionError as err:
+                _LOGGER.debug("Push from %s not connected: %s", self.api.host, err)
+            if self.push_connected:
+                self._on_push_disconnected()
+                delay = RECONNECT_MIN
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RECONNECT_MAX)
+
+    @callback
+    def _on_push_connected(self) -> None:
+        _LOGGER.debug("Push from %s connected", self.api.host)
+        self.push_connected = True
+        self.update_interval = timedelta(seconds=PUSH_SCAN_INTERVAL)
+
+    @callback
+    def _on_push_disconnected(self) -> None:
+        _LOGGER.debug("Push from %s disconnected, polling", self.api.host)
+        self.push_connected = False
+        self.update_interval = self._scan_interval
+        # Catch up on anything missed while the connection was down.
+        self.config_entry.async_create_task(
+            self.hass, self.async_request_refresh()
+        )
+
+    @callback
+    def _on_notification(self, endpoint: str, data: dict[str, Any]) -> None:
+        if endpoint == API_DEVICES_CURRENT:
+            self.device_info = data
+        elif endpoint == API_SYSTEMS_CURRENT:
+            self.system_info = data
+        elif (key := PUSHED_DATA.get(endpoint)) is not None:
+            self.async_set_updated_data({**(self.data or {}), key: data})
+            return
+        else:
+            return
+        self.async_update_listeners()
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the dynamic state."""
