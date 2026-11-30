@@ -1,8 +1,9 @@
 """Config flow for Devialet IP Control."""
 from __future__ import annotations
 
+from ipaddress import IPv4Address
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
@@ -26,6 +27,9 @@ from .const import (
 )
 from .devialet_api import DevialetAPI, DevialetConnectionError, DevialetError
 
+if TYPE_CHECKING:
+    from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+
 _LOGGER = logging.getLogger(__name__)
 
 HOST_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
@@ -34,7 +38,11 @@ HOST_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
 async def _async_probe(hass: HomeAssistant, host: str) -> tuple[str, str]:
     """Return (unique_id, title) for the device at host."""
     api = DevialetAPI(host, async_get_clientsession(hass))
-    info = await api.get_device_info()
+    return _device_identity(await api.get_device_info(), host)
+
+
+def _device_identity(info: dict[str, Any], host: str) -> tuple[str, str]:
+    """Return (unique_id, title) from device info."""
     unique_id = info.get("deviceId") or info.get("serial") or host
     title = info.get("deviceName") or info.get("model") or MANUFACTURER
     return unique_id, title
@@ -44,6 +52,10 @@ class DevialetConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Devialet IP Control."""
 
     VERSION = 1
+
+    _host: str
+    _title: str
+    _placeholders: dict[str, str]
 
     async def _async_try_probe(
         self, host: str, errors: dict[str, str]
@@ -76,6 +88,46 @@ class DevialetConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(HOST_SCHEMA, user_input),
             errors=errors,
+        )
+
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle a speaker found on the network.
+
+        The announcement has the serial number but not the deviceId that
+        entries are keyed on, so ask the speaker. A speaker that's already
+        configured gets its address updated.
+        """
+        if not isinstance(discovery_info.ip_address, IPv4Address):
+            return self.async_abort(reason="not_ipv4")
+        host = str(discovery_info.ip_address)
+        try:
+            info = await DevialetAPI(host, async_get_clientsession(self.hass)).get_device_info()
+        except DevialetError as err:
+            _LOGGER.debug("Discovered %s, but can't read it: %s", host, err)
+            return self.async_abort(reason="cannot_connect")
+
+        unique_id, title = _device_identity(info, host)
+        await self.async_set_unique_id(unique_id)
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+
+        self._host = host
+        self._title = title
+        model = info.get("model") or MANUFACTURER
+        self.context["title_placeholders"] = {"name": title}
+        self._placeholders = {"name": title, "model": model}
+        return await self.async_step_zeroconf_confirm()
+
+    async def async_step_zeroconf_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before adding a discovered speaker."""
+        if user_input is not None:
+            return self.async_create_entry(title=self._title, data={CONF_HOST: self._host})
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="zeroconf_confirm", description_placeholders=self._placeholders
         )
 
     async def async_step_reconfigure(
