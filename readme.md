@@ -85,6 +85,10 @@ data:
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
 - Live sources such as Optical have no track length or position, so seeking is only offered when the source supports it.
 
+## Troubleshooting
+
+On the device page, open the menu (⋮) and choose **Download diagnostics**. The file has the speaker's device and system info and its latest state, with the serial number and device ID removed. Attach it when you open an issue.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
