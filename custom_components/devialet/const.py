@@ -8,6 +8,8 @@ CONF_SCAN_INTERVAL = "scan_interval"
 DEFAULT_SCAN_INTERVAL = 10
 MIN_SCAN_INTERVAL = 5
 MAX_SCAN_INTERVAL = 60
+# Polling is only a fallback while push notifications are connected
+PUSH_SCAN_INTERVAL = 60
 
 MANUFACTURER = "Devialet"
 DEFAULT_MODEL = "Phantom"
@@ -51,6 +53,7 @@ API_NIGHT_MODE = f"{API_BASE}/systems/current/settings/audio/nightMode"
 API_EQUALIZER = f"{API_BASE}/systems/current/settings/audio/equalizer"
 API_SYSTEM_POWER_OFF = f"{API_BASE}/systems/current/powerOff"
 API_SYSTEM_REBOOT = f"{API_BASE}/devices/current/restart"
+API_NOTIFICATIONS = f"{API_BASE}/notifications"
 
 # EQ presets
 EQ_PRESET_FLAT = "flat"

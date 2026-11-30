@@ -43,7 +43,7 @@ class DevialetEntity(CoordinatorEntity[DevialetCoordinator]):
 def devialet_command[E: DevialetEntity, **P](
     func: Callable[Concatenate[E, P], Awaitable[Any]],
 ) -> Callable[Concatenate[E, P], Coroutine[Any, Any, None]]:
-    """Run a command, report API errors to the user, then refresh."""
+    """Run a command, report API errors to the user, then refresh unless pushed."""
 
     @wraps(func)
     async def wrapper(self: E, *args: P.args, **kwargs: P.kwargs) -> None:
@@ -53,6 +53,9 @@ def devialet_command[E: DevialetEntity, **P](
             raise HomeAssistantError(
                 f"Devialet command {func.__name__} failed: {err}"
             ) from err
-        await self.coordinator.async_request_refresh()
+        # With push, the device reports the change once it's done. A GET now
+        # could return the old value and briefly undo the change in HA.
+        if not self.coordinator.push_connected:
+            await self.coordinator.async_request_refresh()
 
     return wrapper

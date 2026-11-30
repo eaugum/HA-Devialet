@@ -1,18 +1,23 @@
 """Async API client for Devialet IP Control."""
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable, Iterable
+import json
 import logging
 from typing import Any
 
 import aiohttp
 
 from .const import (
+    API_BASE,
     API_CURRENT_SOURCE,
     API_DEVICES_CURRENT,
     API_EQUALIZER,
     API_MUTE,
     API_NEXT,
     API_NIGHT_MODE,
+    API_NOTIFICATIONS,
     API_PAUSE,
     API_PLAY,
     API_PLAY_SOURCE,
@@ -32,6 +37,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=5)
+WS_CONNECT_TIMEOUT = 5
+WS_HEARTBEAT = 30
 
 
 class DevialetError(Exception):
@@ -91,6 +98,75 @@ class DevialetAPI:
     async def post(self, endpoint: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST to an endpoint."""
         return await self._request("POST", endpoint, json=data or {})
+
+    # Push notifications
+
+    async def listen_notifications(
+        self,
+        endpoints: Iterable[str],
+        on_connected: Callable[[], None],
+        on_notification: Callable[[str, dict[str, Any]], None],
+    ) -> None:
+        """Subscribe to endpoints and deliver their notifications until disconnected.
+
+        on_connected is called once subscribed. on_notification gets the
+        endpoint and its data, which has the same form as a GET of it. The
+        device sends the current data of every endpoint right after
+        subscribing. Always ends with DevialetConnectionError, or cancellation.
+        """
+        url = f"ws://{self.host}{API_NOTIFICATIONS}"
+        try:
+            async with asyncio.timeout(WS_CONNECT_TIMEOUT):
+                websocket = await self._session.ws_connect(url, heartbeat=WS_HEARTBEAT)
+            async with websocket:
+                await websocket.send_json(
+                    {
+                        "messageType": "subscriptionManagement",
+                        "messageData": {
+                            "requiredSubscriptions": [
+                                endpoint.removeprefix(API_BASE) for endpoint in endpoints
+                            ]
+                        },
+                    }
+                )
+                on_connected()
+                async for message in websocket:
+                    if message.type is aiohttp.WSMsgType.TEXT:
+                        self._handle_message(message.data, on_notification)
+        except (TimeoutError, aiohttp.ClientError) as err:
+            raise DevialetConnectionError(f"notifications: {err!r}") from err
+        raise DevialetConnectionError("notifications: connection closed")
+
+    def _handle_message(
+        self, raw: str, on_notification: Callable[[str, dict[str, Any]], None]
+    ) -> None:
+        """Handle one websocket message."""
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            _LOGGER.debug("%s: invalid notification: %s", self.host, raw)
+            return
+        if not isinstance(message, dict):
+            _LOGGER.debug("%s: unexpected notification: %s", self.host, message)
+            return
+
+        message_type = message.get("messageType")
+        data = message.get("messageData")
+        if message_type == "subscriptionManagement":
+            if failed := (data or {}).get("failedSubscriptions"):
+                _LOGGER.warning("%s: subscriptions failed: %s", self.host, failed)
+            if "error" in message:
+                _LOGGER.warning("%s: subscription error: %s", self.host, message["error"])
+            return
+        subscription = message.get("subscription")
+        if (
+            message_type != "notification"
+            or not isinstance(subscription, str)
+            or not isinstance(data, dict)
+        ):
+            _LOGGER.debug("%s: unexpected notification: %s", self.host, message)
+            return
+        on_notification(f"{API_BASE}{subscription}", data)
 
     # Reads
 

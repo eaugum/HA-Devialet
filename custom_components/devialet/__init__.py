@@ -34,6 +34,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: DevialetConfigEntry) -> 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    # Cancelled automatically when the entry is unloaded.
+    entry.async_create_background_task(
+        hass, coordinator.async_listen(), f"{entry.domain} push {api.host}"
+    )
     return True
 
 

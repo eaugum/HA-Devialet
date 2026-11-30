@@ -1,8 +1,11 @@
 """Fixtures for the Devialet tests."""
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Iterator
 import copy
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -18,6 +21,8 @@ from custom_components.devialet.const import (
     API_VOLUME,
     DOMAIN,
 )
+from custom_components.devialet.devialet_api import DevialetAPI, DevialetConnectionError
+from homeassistant.core import HomeAssistant
 
 HOST = "192.168.1.50"
 BASE = f"http://{HOST}"
@@ -87,3 +92,65 @@ def config_entry() -> MockConfigEntry:
         unique_id=DEVICE_INFO["deviceId"],
         data={"host": HOST},
     )
+
+
+class FakePush:
+    """Stands in for the device's notification websocket.
+
+    Refuses connections until `available` is set. While connected, `send`
+    delivers a notification and `drop` closes the connection.
+    """
+
+    def __init__(self) -> None:
+        self.available = False
+        self.connects = 0
+        self.subscriptions: list[str] = []
+        self.cancelled = False
+        self._queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+
+    async def listen(self, subscriptions, on_connected, on_notification) -> None:
+        self.connects += 1
+        if not self.available:
+            raise DevialetConnectionError("refused")
+        self.subscriptions = list(subscriptions)
+        on_connected()
+        try:
+            while (item := await self._queue.get()) is not None:
+                on_notification(*item)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        raise DevialetConnectionError("closed")
+
+    def send(self, endpoint: str, data: dict[str, Any]) -> None:
+        self._queue.put_nowait((endpoint, data))
+
+    def drop(self) -> None:
+        self._queue.put_nowait(None)
+
+
+@pytest.fixture(autouse=True)
+def push() -> Iterator[FakePush]:
+    """Replace the notification websocket. Unavailable unless a test enables it."""
+    fake = FakePush()
+    with patch.object(
+        DevialetAPI, "listen_notifications", new=lambda _api, *args: fake.listen(*args)
+    ):
+        yield fake
+
+
+async def wait_for_poll(hass: HomeAssistant) -> None:
+    """Wait for polls started by a time change.
+
+    Like async_block_till_done(wait_background_tasks=True), but that never
+    returns because the push listener runs until the entry is unloaded.
+    """
+    await hass.async_block_till_done()
+    tasks = [
+        task
+        for task in hass._background_tasks  # noqa: SLF001
+        if not task.get_name().startswith(f"{DOMAIN} push")
+    ]
+    if tasks:
+        await asyncio.wait(tasks)
+    await hass.async_block_till_done()
