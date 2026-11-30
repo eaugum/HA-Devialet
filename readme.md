@@ -8,7 +8,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 ## Features
 
 - Changes on the speaker show up in Home Assistant right away (push notifications), with polling as a fallback
-- Media player: play, pause, next and previous track, volume, mute, source selection and cover art
+- Media player: play, pause, next and previous track, seek, track length and position, volume, mute, source selection and cover art
 - Equalizer: preset select (Flat, Voice, Custom) and sliders for the custom low and high gain; the presets are also the media player's sound modes
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
@@ -81,6 +81,7 @@ data:
 
 - After a power off, the speaker can't be turned on again over the network. That's why power off is a configuration button and not the media player's off switch.
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
+- Live sources such as Optical have no track length or position, so seeking is only offered when the source supports it.
 
 ## License
 

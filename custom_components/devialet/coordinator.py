@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -11,12 +11,14 @@ from awesomeversion import AwesomeVersion, AwesomeVersionException
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     API_CURRENT_SOURCE,
     API_DEVICES_CURRENT,
     API_EQUALIZER,
     API_NIGHT_MODE,
+    API_POSITION,
     API_SOURCES,
     API_SYSTEMS_CURRENT,
     API_VOLUME,
@@ -42,6 +44,54 @@ PUSHED_DATA = {
     API_EQUALIZER: "equalizer",
 }
 PUSHED_INFO = (API_DEVICES_CURRENT, API_SYSTEMS_CURRENT)
+
+# The device pushes the position every second while playing. Only a report
+# this far (ms) from where playback should be (a seek, a new track) is used,
+# so the state isn't rewritten every second.
+POSITION_JUMP_MS = 2000
+
+
+def _is_playing(data: dict[str, Any] | None) -> bool:
+    return ((data or {}).get("playback") or {}).get("playingState") == "playing"
+
+
+def _estimate(position: dict[str, Any], playing: bool, now: datetime) -> float:
+    """Return where playback is now (ms), from a stored position."""
+    elapsed = (now - position["updated_at"]).total_seconds() if playing else 0
+    return position["position"] + elapsed * 1000
+
+
+def _rebase_position(
+    old: dict[str, Any] | None, new: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Carry the stored position over to new data.
+
+    When playback starts or stops, anchor the position where it got to, so a
+    paused player shows where it stopped.
+    """
+    position = (old or {}).get("position")
+    was_playing = _is_playing(old)
+    if position is None or was_playing == _is_playing(new):
+        return position
+    now = dt_util.utcnow()
+    return {"position": _estimate(position, was_playing, now), "updated_at": now}
+
+
+def _apply_position(
+    position: dict[str, Any] | None, playing: bool, reported: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Return the position to store after the device reported one.
+
+    Keeps the stored position (the same object) when the report is close to
+    where playback should be. None when the source has no position.
+    """
+    value = (reported or {}).get("position")
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    now = dt_util.utcnow()
+    if position is not None and abs(value - _estimate(position, playing, now)) < POSITION_JUMP_MS:
+        return position
+    return {"position": value, "updated_at": now}
 
 type DevialetConfigEntry = ConfigEntry[DevialetCoordinator]
 
@@ -93,7 +143,7 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         while True:
             try:
                 await self.api.listen_notifications(
-                    (*PUSHED_INFO, *PUSHED_DATA),
+                    (*PUSHED_INFO, *PUSHED_DATA, API_POSITION),
                     self._on_push_connected,
                     self._on_notification,
                 )
@@ -127,8 +177,16 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.device_info = data
         elif endpoint == API_SYSTEMS_CURRENT:
             self.system_info = data
+        elif endpoint == API_POSITION:
+            old = self.data or {}
+            position = _apply_position(old.get("position"), _is_playing(old), data)
+            if position is not old.get("position"):
+                self.async_set_updated_data({**old, "position": position})
+            return
         elif (key := PUSHED_DATA.get(endpoint)) is not None:
-            self.async_set_updated_data({**(self.data or {}), key: data})
+            new = {**(self.data or {}), key: data}
+            new["position"] = _rebase_position(self.data, new)
+            self.async_set_updated_data(new)
             return
         else:
             return
@@ -145,6 +203,7 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.api.get_sources(),
                 self.api.get_night_mode(),
                 self.api.get_equalizer(),
+                self.api.get_position(),
                 return_exceptions=True,
             )
         except DevialetConnectionError as err:
@@ -153,7 +212,7 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(str(err)) from err
 
         data: dict[str, Any] = {}
-        keys = ("playback", "volume", "sources", "night_mode", "equalizer")
+        keys = ("playback", "volume", "sources", "night_mode", "equalizer", "position")
         for key, result in zip(keys, results, strict=True):
             if isinstance(result, DevialetConnectionError):
                 raise UpdateFailed(f"Cannot reach {self.api.host}: {result}") from result
@@ -166,6 +225,9 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise result
             else:
                 data[key] = result
+        data["position"] = _apply_position(
+            _rebase_position(self.data, data), _is_playing(data), data["position"]
+        )
         return data
 
     @property
