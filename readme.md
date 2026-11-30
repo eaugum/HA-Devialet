@@ -9,7 +9,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 
 - Changes on the speaker show up in Home Assistant right away (push notifications), with polling as a fallback
 - Media player: play, pause, next and previous track, volume, mute, source selection and cover art
-- Equalizer presets as sound modes (Flat, Voice, Custom), plus custom low and high gain
+- Equalizer: preset select (Flat, Voice, Custom) and sliders for the custom low and high gain; the presets are also the media player's sound modes
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
 - Sensors for playback state and stream info (codec and lossless)
@@ -40,6 +40,8 @@ To change the IP address later, open the integration's menu (⋮) and choose **R
 | Entity | Notes |
 | --- | --- |
 | `media_player.<name>` | Main entity. |
+| `select.<name>_eq_preset` | Flat, Voice or Custom. Only created if the speaker has an equalizer. |
+| `number.<name>_eq_low`, `_eq_high` | Custom EQ gains in dB. Changing one selects the Custom preset. The range comes from the speaker (±6 dB in steps of 1 on a Phantom I), or ±12 dB in steps of 0.5 if it doesn't report one. |
 | `switch.<name>_night_mode` | Only created if the speaker supports night mode. |
 | `button.<name>_reboot` | Under Configuration. Only created on DOS 2.16 or newer. |
 | `button.<name>_power_off` | Under Configuration. Powers off the system. |

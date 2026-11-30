@@ -46,6 +46,24 @@
         "name": "Power off"
       }
     },
+    "number": {
+      "eq_low": {
+        "name": "EQ low"
+      },
+      "eq_high": {
+        "name": "EQ high"
+      }
+    },
+    "select": {
+      "eq_preset": {
+        "name": "EQ preset",
+        "state": {
+          "flat": "Flat",
+          "voice": "Voice",
+          "custom": "Custom"
+        }
+      }
+    },
     "sensor": {
       "volume": {
         "name": "Volume"
