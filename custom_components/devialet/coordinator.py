@@ -169,6 +169,11 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     @property
+    def equalizer(self) -> dict[str, Any]:
+        """Return the equalizer settings, or {} if the device has none."""
+        return (self.data or {}).get("equalizer") or {}
+
+    @property
     def firmware_version(self) -> str | None:
         """Return the DOS version, e.g. '2.16.1'."""
         release = self.device_info.get("release") or {}

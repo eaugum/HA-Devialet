@@ -5,6 +5,19 @@
         "default": "mdi:power"
       }
     },
+    "number": {
+      "eq_low": {
+        "default": "mdi:tune-vertical"
+      },
+      "eq_high": {
+        "default": "mdi:tune-vertical"
+      }
+    },
+    "select": {
+      "eq_preset": {
+        "default": "mdi:equalizer"
+      }
+    },
     "sensor": {
       "volume": {
         "default": "mdi:volume-high"

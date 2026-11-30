@@ -60,3 +60,8 @@ EQ_PRESET_FLAT = "flat"
 EQ_PRESET_VOICE = "voice"
 EQ_PRESET_CUSTOM = "custom"
 EQ_PRESETS = [EQ_PRESET_FLAT, EQ_PRESET_VOICE, EQ_PRESET_CUSTOM]
+
+# Custom EQ gain range (dB) when the device doesn't report its gainRange
+EQ_GAIN_MIN = -12.0
+EQ_GAIN_MAX = 12.0
+EQ_GAIN_STEP = 0.5
