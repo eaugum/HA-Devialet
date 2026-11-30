@@ -14,7 +14,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
 - Sensors for playback state and stream info (codec and lossless)
 - Speakers that can't be reached show as unavailable
-- You can change the IP address without removing the integration
+- Speakers are discovered on the network, and a new IP address is picked up automatically
 
 ## Installation
 
@@ -30,10 +30,12 @@ Copy `custom_components/devialet` into your Home Assistant `custom_components` f
 
 ## Configuration
 
+Speakers on your network are discovered automatically and show up under **Settings → Devices & services**. Select **Add** to set one up. To add one by hand:
+
 1. Go to **Settings → Devices & services → Add integration** and search for **Devialet**.
 2. Enter the speaker's IP address.
 
-To change the IP address later, open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. The interval only applies while push notifications are down; while they are connected, the integration polls once a minute as a fallback.
+If a speaker gets a new IP address, the integration picks it up when the speaker announces itself on the network. You can also change it yourself: open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. The interval only applies while push notifications are down; while they are connected, the integration polls once a minute as a fallback.
 
 ## Entities
 

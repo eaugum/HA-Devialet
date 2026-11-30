@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Connect to Devialet device",
@@ -14,6 +15,10 @@
         "data": {
           "host": "Host"
         }
+      },
+      "zeroconf_confirm": {
+        "title": "Discovered Devialet speaker",
+        "description": "Do you want to add {name} ({model})?"
       }
     },
     "error": {
@@ -24,7 +29,9 @@
     "abort": {
       "already_configured": "Device is already configured",
       "reconfigure_successful": "The address was updated",
-      "wrong_device": "That address belongs to a different Devialet device"
+      "wrong_device": "That address belongs to a different Devialet device",
+      "cannot_connect": "Failed to connect",
+      "not_ipv4": "Only IPv4 addresses are supported"
     }
   },
   "options": {

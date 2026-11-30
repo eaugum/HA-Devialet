@@ -1,6 +1,8 @@
 """Config flow tests."""
 from __future__ import annotations
 
+from ipaddress import ip_address
+
 import aiohttp
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
@@ -9,6 +11,7 @@ from custom_components.devialet.const import API_DEVICES_CURRENT, DOMAIN
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .conftest import BASE, DEVICE_INFO, HOST, mock_device
 
@@ -113,3 +116,78 @@ async def test_options_flow(hass: HomeAssistant, config_entry) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options == {"scan_interval": 30}
+
+
+def _zeroconf(host: str = HOST) -> ZeroconfServiceInfo:
+    """What the speaker announces (a Phantom I on DOS 2.19.1)."""
+    return ZeroconfServiceInfo(
+        ip_address=ip_address(host),
+        ip_addresses=[ip_address(host)],
+        hostname="Phantom108dB-SN0001.local.",
+        name="Living Room._devialet-http._tcp.local.",
+        port=80,
+        type="_devialet-http._tcp.local.",
+        properties={
+            "firmwareFamily": "DOS",
+            "firmwareVersion": "2.19.1.49152",
+            "ipControlVersion": "1",
+            "manufacturer": "Devialet",
+            "model": "Phantom 108 dB",
+            "path": "/ipcontrol/v1",
+            "serialNumber": "SN0001",
+        },
+    )
+
+
+async def _discover(hass: HomeAssistant, info: ZeroconfServiceInfo):
+    return await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info
+    )
+
+
+async def test_zeroconf_asks_before_adding(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, device_state
+) -> None:
+    mock_device(aioclient_mock, device_state)
+    result = await _discover(hass, _zeroconf())
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+    assert result["description_placeholders"] == {"name": "Living Room", "model": "Phantom I"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Living Room"
+    assert result["data"] == {"host": HOST}
+    # Same unique ID as a manually added speaker.
+    assert result["result"].unique_id == DEVICE_INFO["deviceId"]
+
+
+async def test_zeroconf_updates_address_of_configured_speaker(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, device_state
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=DEVICE_INFO["deviceId"], data={"host": "192.168.1.9"}
+    )
+    entry.add_to_hass(hass)
+    mock_device(aioclient_mock, device_state)
+    result = await _discover(hass, _zeroconf())
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data["host"] == HOST
+
+
+async def test_zeroconf_unreachable(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(f"{BASE}{API_DEVICES_CURRENT}", exc=aiohttp.ClientError())
+    result = await _discover(hass, _zeroconf())
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+
+async def test_zeroconf_ignores_ipv6(hass: HomeAssistant, aioclient_mock) -> None:
+    """The API client builds http://<host> URLs, which don't work with IPv6."""
+    result = await _discover(hass, _zeroconf("fe80::1"))
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ipv4"
+    assert aioclient_mock.call_count == 0

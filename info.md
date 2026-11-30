@@ -8,6 +8,6 @@ Control a Devialet speaker over the local IP Control API.
 - Night mode switch, plus Reboot (DOS 2.16+) and Power off buttons under Configuration
 - Actions for night mode, EQ presets, custom EQ, power off and reboot
 - Shows the speaker as unavailable when it can't be reached
-- Set up from the UI; you can change the IP address later
+- Discovers speakers on the network and follows them when their IP address changes
 
 Requires Home Assistant 2024.11 or newer.
