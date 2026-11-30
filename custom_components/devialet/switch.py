@@ -1,74 +1,50 @@
-"""Support for Devialet IP Control switches."""
+"""Switches for Devialet IP Control."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .media_player import DevialetDataUpdateCoordinator
+from .coordinator import DevialetConfigEntry, DevialetCoordinator
+from .entity import DevialetEntity, devialet_command
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: DevialetConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up Devialet IP Control switches based on config_entry."""
-    coordinator = hass.data[DOMAIN][entry.entry_id].get("coordinator")
-    
-    if coordinator and coordinator.data:
-        system_info = coordinator.data.get("system_info", {})
-        if "availableFeatures" in system_info and "nightMode" in system_info["availableFeatures"]:
-            async_add_entities([DevialetNightModeSwitch(coordinator, entry)], True)
+    """Add a night mode switch if the system supports it."""
+    if entry.runtime_data.night_mode_supported:
+        async_add_entities([DevialetNightModeSwitch(entry.runtime_data)])
 
-class DevialetNightModeSwitch(CoordinatorEntity, SwitchEntity):
-    """Representation of Devialet Night Mode switch."""
 
-    def __init__(
-        self,
-        coordinator: DevialetDataUpdateCoordinator,
-        entry: ConfigEntry,
-    ) -> None:
-        """Initialize the night mode switch."""
-        super().__init__(coordinator)
-        self._entry = entry
-        self._attr_name = "Night Mode"
-        self._attr_unique_id = f"{entry.entry_id}_night_mode"
-        self._attr_icon = "mdi:weather-night"
+class DevialetNightModeSwitch(DevialetEntity, SwitchEntity):
+    """Night mode (dynamic range compression)."""
 
-    @property
-    def device_info(self):
-        """Return device information about this Devialet device."""
-        return {
-            "identifiers": {(DOMAIN, self._entry.entry_id)},
-        }
+    _attr_translation_key = "night_mode"
+
+    def __init__(self, coordinator: DevialetCoordinator) -> None:
+        """Initialize the switch."""
+        super().__init__(coordinator, "night_mode")
 
     @property
     def is_on(self) -> bool | None:
-        """Return true if night mode is on."""
-        if not self.coordinator.data or not self.coordinator.data.get("night_mode"):
-            return None
-        
-        night_mode = self.coordinator.data["night_mode"]
-        return night_mode.get("nightMode") == "on"
+        """Return True if night mode is on."""
+        night_mode = (self.coordinator.data or {}).get("night_mode") or {}
+        state = night_mode.get("nightMode")
+        return None if state is None else state == "on"
 
+    @devialet_command
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn on night mode."""
-        await self.hass.async_add_executor_job(
-            self.coordinator.api.set_night_mode, True
-        )
-        await self.coordinator.async_request_refresh()
+        """Turn night mode on."""
+        await self.coordinator.api.set_night_mode(True)
 
+    @devialet_command
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off night mode."""
-        await self.hass.async_add_executor_job(
-            self.coordinator.api.set_night_mode, False
-        )
-        await self.coordinator.async_request_refresh() 
+        """Turn night mode off."""
+        await self.coordinator.api.set_night_mode(False)

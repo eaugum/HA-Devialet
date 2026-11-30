@@ -1,3 +1,6 @@
-custom_components/.DS_Store
-custom_components/devialet_ip_control/.DS_Store
 .DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/

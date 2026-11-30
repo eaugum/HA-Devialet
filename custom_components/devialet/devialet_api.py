@@ -1,224 +1,196 @@
-"""API client for Devialet IP Control."""
+"""Async API client for Devialet IP Control."""
+from __future__ import annotations
+
 import logging
-import requests
-from urllib.parse import urljoin
-import json
+from typing import Any
+
+import aiohttp
 
 from .const import (
+    API_CURRENT_SOURCE,
     API_DEVICES_CURRENT,
-    API_SYSTEMS_CURRENT,
-    API_VOLUME,
-    API_VOLUME_UP,
-    API_VOLUME_DOWN,
-    API_PLAY,
-    API_PAUSE,
+    API_EQUALIZER,
     API_MUTE,
-    API_UNMUTE,
     API_NEXT,
+    API_NIGHT_MODE,
+    API_PAUSE,
+    API_PLAY,
+    API_PLAY_SOURCE,
     API_PREVIOUS,
     API_SOURCES,
-    API_CURRENT_SOURCE,
-    API_PLAY_SOURCE,
-    API_NIGHT_MODE,
-    API_EQUALIZER,
-    API_SYSTEM_REBOOT,
-    EQ_PRESET_FLAT,
-    EQ_PRESET_VOICE,
-    EQ_PRESET_CUSTOM,
     API_SYSTEM_POWER_OFF,
+    API_SYSTEM_REBOOT,
+    API_SYSTEMS_CURRENT,
+    API_UNMUTE,
+    API_VOLUME,
+    API_VOLUME_DOWN,
+    API_VOLUME_UP,
+    EQ_PRESET_CUSTOM,
+    EQ_PRESETS,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=5)
+
+
+class DevialetError(Exception):
+    """Base error for the Devialet API."""
+
+
+class DevialetConnectionError(DevialetError):
+    """The device could not be reached."""
+
+
+class DevialetApiError(DevialetError):
+    """The device answered, but with an error."""
+
+
 class DevialetAPI:
-    """API Client for Devialet IP Control."""
+    """Client for the Devialet IP Control HTTP API."""
 
-    def __init__(self, host):
-        """Initialize the API client."""
+    def __init__(self, host: str, session: aiohttp.ClientSession) -> None:
+        """Initialize the client."""
         self.host = host
-        self.base_url = f"http://{host}"
-        self.headers = {"Content-Type": "application/json"}
-        self.timeout = 5
+        self._session = session
+        self._base_url = f"http://{host}"
 
-    def _get_url(self, endpoint):
-        """Get full URL for endpoint."""
-        return urljoin(self.base_url, endpoint)
+    async def _request(
+        self, method: str, endpoint: str, json: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send a request and return the decoded JSON body.
 
-    def _handle_response(self, response):
-        """Handle the API response and check for errors."""
-        if response.status_code != 200:
-            _LOGGER.error(
-                "API request failed with status code %s: %s",
-                response.status_code,
-                response.text,
-            )
-            return None
-
-        try:
-            data = response.json()
-            if "error" in data:
-                _LOGGER.error(
-                    "API returned error: %s", 
-                    json.dumps(data["error"])
-                )
-                return None
-            return data
-        except ValueError as exc:
-            _LOGGER.error("Failed to parse response as JSON: %s", exc)
-            return None
-
-    def get(self, endpoint):
-        """Make a GET request to the API."""
-        try:
-            url = self._get_url(endpoint)
-            response = requests.get(url, timeout=self.timeout)
-            return self._handle_response(response)
-        except requests.RequestException as exc:
-            _LOGGER.error("Failed to make GET request to %s: %s", endpoint, exc)
-            return None
-
-    def post(self, endpoint, data=None):
-        """Make a POST request to the API."""
-        if data is None:
-            data = {}
-            
-        try:
-            url = self._get_url(endpoint)
-            response = requests.post(
-                url,
-                headers=self.headers,
-                json=data,
-                timeout=self.timeout
-            )
-            return self._handle_response(response)
-        except requests.RequestException as exc:
-            _LOGGER.error("Failed to make POST request to %s: %s", endpoint, exc)
-            return None
-
-    def get_device_info(self):
-        """Get device information including serial number and firmware version."""
-        return self.get(API_DEVICES_CURRENT)
-
-    def get_system_info(self):
-        """Get system information including firmware version."""
-        return self.get(API_SYSTEMS_CURRENT)
-
-    def get_firmware_version(self):
-        """Get firmware version from system info."""
-        system_info = self.get_system_info()
-        if system_info and "firmwareVersion" in system_info:
-            return system_info.get("firmwareVersion")
-        return None
-
-    def get_volume(self):
-        """Get current volume."""
-        return self.get(API_VOLUME)
-
-    def set_volume(self, volume):
-        """Set volume (0-100)."""
-        volume = max(0, min(100, volume))
-        return self.post(API_VOLUME, {"volume": volume})
-
-    def volume_up(self):
-        """Increase volume."""
-        return self.post(API_VOLUME_UP)
-
-    def volume_down(self):
-        """Decrease volume."""
-        return self.post(API_VOLUME_DOWN)
-
-    def play(self):
-        """Play current source."""
-        return self.post(API_PLAY)
-
-    def pause(self):
-        """Pause current source."""
-        return self.post(API_PAUSE)
-
-    def mute(self):
-        """Mute current source."""
-        return self.post(API_MUTE)
-
-    def unmute(self):
-        """Unmute current source."""
-        return self.post(API_UNMUTE)
-
-    def next_track(self):
-        """Skip to next track."""
-        return self.post(API_NEXT)
-
-    def previous_track(self):
-        """Skip to previous track."""
-        return self.post(API_PREVIOUS)
-
-    def get_sources(self):
-        """Get available sources."""
-        return self.get(API_SOURCES)
-
-    def get_current_source(self):
-        """Get current playback state."""
-        return self.get(API_CURRENT_SOURCE)
-
-    def play_source(self, source_id):
-        """Play a specific source."""
-        endpoint = API_PLAY_SOURCE.format(source_id=source_id)
-        return self.post(endpoint)
-
-    def get_night_mode(self):
-        """Get night mode status."""
-        return self.get(API_NIGHT_MODE)
-
-    def set_night_mode(self, enabled: bool):
-        """Set night mode on or off."""
-        return self.post(API_NIGHT_MODE, {"nightMode": "on" if enabled else "off"})
-
-    def get_equalizer(self):
-        """Get equalizer settings."""
-        return self.get(API_EQUALIZER)
-
-    def set_eq_preset(self, preset: str):
-        """Set equalizer preset."""
-        if preset not in [EQ_PRESET_FLAT, EQ_PRESET_VOICE, EQ_PRESET_CUSTOM]:
-            _LOGGER.error("Invalid EQ preset: %s", preset)
-            return None
-        return self.post(API_EQUALIZER, {"preset": preset})
-
-    def set_custom_eq(self, low: float = 0.0, high: float = 0.0):
-        """Set custom equalizer settings."""
-        data = {
-            "preset": EQ_PRESET_CUSTOM,
-            "customEqualization": {
-                "low": {"gain": low},
-                "high": {"gain": high}
-            }
-        }
-        return self.post(API_EQUALIZER, data)
-
-    def power_off_system(self):
-        """Power off the Devialet system (OFF mode)."""
-        return self.post(API_SYSTEM_POWER_OFF)
-
-    def reboot_system(self):
-        """Reboot the Devialet system.
-        
-        Returns:
-            Response from the API.
-            
-        Note:
-            This function requires DOS >= 2.16.
+        Raises DevialetConnectionError when the device can't be reached and
+        DevialetApiError when it answers with an error.
         """
-        # Check firmware version first
-        system_info = self.get_system_info()
-        if not system_info:
-            _LOGGER.error("Failed to get system info")
-            return None
-            
-        firmware_version = system_info.get("firmwareVersion", "0.0.0")
-        if firmware_version < "2.16.0":
-            _LOGGER.error(
-                "Reboot not supported. Requires DOS >= 2.16, current version: %s",
-                firmware_version
-            )
-            return None
-            
-        return self.post(API_SYSTEM_REBOOT)
+        url = f"{self._base_url}{endpoint}"
+        try:
+            async with self._session.request(
+                method, url, json=json, timeout=REQUEST_TIMEOUT
+            ) as response:
+                try:
+                    data = await response.json(content_type=None)
+                except ValueError as err:
+                    raise DevialetApiError(
+                        f"{method} {endpoint}: invalid JSON (HTTP {response.status})"
+                    ) from err
+                status = response.status
+        except (TimeoutError, aiohttp.ClientError) as err:
+            raise DevialetConnectionError(f"{method} {endpoint}: {err}") from err
+
+        if isinstance(data, dict) and "error" in data:
+            raise DevialetApiError(f"{method} {endpoint}: {data['error']}")
+        if status != 200:
+            raise DevialetApiError(f"{method} {endpoint}: HTTP {status}")
+        return data if isinstance(data, dict) else {}
+
+    async def get(self, endpoint: str) -> dict[str, Any]:
+        """GET an endpoint."""
+        return await self._request("GET", endpoint)
+
+    async def post(self, endpoint: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        """POST to an endpoint."""
+        return await self._request("POST", endpoint, json=data or {})
+
+    # Reads
+
+    async def get_device_info(self) -> dict[str, Any]:
+        """Return device info (deviceId, serial, model, release, ...)."""
+        return await self.get(API_DEVICES_CURRENT)
+
+    async def get_system_info(self) -> dict[str, Any]:
+        """Return system info (availableFeatures, systemName, ...)."""
+        return await self.get(API_SYSTEMS_CURRENT)
+
+    async def get_volume(self) -> dict[str, Any]:
+        """Return the current volume."""
+        return await self.get(API_VOLUME)
+
+    async def get_current_source(self) -> dict[str, Any]:
+        """Return the current playback state."""
+        return await self.get(API_CURRENT_SOURCE)
+
+    async def get_sources(self) -> dict[str, Any]:
+        """Return the available sources."""
+        return await self.get(API_SOURCES)
+
+    async def get_night_mode(self) -> dict[str, Any]:
+        """Return the night mode state."""
+        return await self.get(API_NIGHT_MODE)
+
+    async def get_equalizer(self) -> dict[str, Any]:
+        """Return the equalizer settings."""
+        return await self.get(API_EQUALIZER)
+
+    # Commands
+
+    async def set_volume(self, volume: int) -> None:
+        """Set the volume (0-100)."""
+        await self.post(API_VOLUME, {"volume": max(0, min(100, int(volume)))})
+
+    async def volume_up(self) -> None:
+        """Step the volume up."""
+        await self.post(API_VOLUME_UP)
+
+    async def volume_down(self) -> None:
+        """Step the volume down."""
+        await self.post(API_VOLUME_DOWN)
+
+    async def play(self) -> None:
+        """Resume playback."""
+        await self.post(API_PLAY)
+
+    async def pause(self) -> None:
+        """Pause playback."""
+        await self.post(API_PAUSE)
+
+    async def mute(self) -> None:
+        """Mute."""
+        await self.post(API_MUTE)
+
+    async def unmute(self) -> None:
+        """Unmute."""
+        await self.post(API_UNMUTE)
+
+    async def next_track(self) -> None:
+        """Skip to the next track."""
+        await self.post(API_NEXT)
+
+    async def previous_track(self) -> None:
+        """Go to the previous track."""
+        await self.post(API_PREVIOUS)
+
+    async def play_source(self, source_id: str) -> None:
+        """Switch to and play a source."""
+        await self.post(API_PLAY_SOURCE.format(source_id=source_id))
+
+    async def set_night_mode(self, enabled: bool) -> None:
+        """Turn night mode on or off."""
+        await self.post(API_NIGHT_MODE, {"nightMode": "on" if enabled else "off"})
+
+    async def set_eq_preset(self, preset: str) -> None:
+        """Select an equalizer preset."""
+        if preset not in EQ_PRESETS:
+            raise ValueError(f"Invalid EQ preset: {preset}")
+        await self.post(API_EQUALIZER, {"preset": preset})
+
+    async def set_custom_eq(self, low: float = 0.0, high: float = 0.0) -> None:
+        """Select the custom preset with the given low/high gains (dB)."""
+        await self.post(
+            API_EQUALIZER,
+            {
+                "preset": EQ_PRESET_CUSTOM,
+                "customEqualization": {
+                    "low": {"gain": low},
+                    "high": {"gain": high},
+                },
+            },
+        )
+
+    async def power_off_system(self) -> None:
+        """Power off the system. It can't be powered on again over IP."""
+        await self.post(API_SYSTEM_POWER_OFF)
+
+    async def reboot_device(self) -> None:
+        """Restart the device. Requires DOS >= 2.16; the caller checks that."""
+        await self.post(API_SYSTEM_REBOOT)
