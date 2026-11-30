@@ -1,6 +1,7 @@
 """Media player for Devialet IP Control."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import voluptuous as vol
@@ -112,7 +113,6 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     """A Devialet speaker."""
 
     _attr_name = None
-    _attr_supported_features = SUPPORTED_FEATURES
     _attr_sound_mode_list = list(SOUND_MODES.values())
 
     def __init__(self, coordinator: DevialetCoordinator) -> None:
@@ -168,6 +168,44 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     def media_album_name(self) -> str | None:
         """Return the album."""
         return self._metadata.get("album")
+
+    @property
+    def media_duration(self) -> float | None:
+        """Return the track length in seconds. Live sources have none."""
+        duration = self._metadata.get("duration")
+        if not isinstance(duration, int | float) or duration <= 0:
+            return None
+        return duration / 1000
+
+    @property
+    def _position(self) -> dict[str, Any] | None:
+        if self.media_duration is None:
+            return None
+        return (self.coordinator.data or {}).get("position")
+
+    @property
+    def media_position(self) -> float | None:
+        """Return the position in seconds when it was last updated."""
+        position = self._position
+        return None if position is None else position["position"] / 1000
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        """Return when the position was last updated."""
+        position = self._position
+        return None if position is None else position["updated_at"]
+
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Return the features, with seek only when the source supports it."""
+        operations = self._get("playback").get("availableOperations")
+        if isinstance(operations, list):
+            can_seek = "seek" in operations
+        else:
+            can_seek = self.media_duration is not None
+        if can_seek:
+            return SUPPORTED_FEATURES | MediaPlayerEntityFeature.SEEK
+        return SUPPORTED_FEATURES
 
     @property
     def media_image_url(self) -> str | None:
@@ -283,6 +321,11 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_media_previous_track(self) -> None:
         """Previous track."""
         await self.coordinator.api.previous_track()
+
+    @devialet_command
+    async def async_media_seek(self, position: float) -> None:
+        """Seek to a position in seconds."""
+        await self.coordinator.api.seek(position)
 
     @devialet_command
     async def async_select_sound_mode(self, sound_mode: str) -> None:

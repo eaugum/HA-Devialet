@@ -12,6 +12,7 @@ from custom_components.devialet.const import (
     API_DEVICES_CURRENT,
     API_EQUALIZER,
     API_NIGHT_MODE,
+    API_POSITION,
     API_SOURCES,
     API_SYSTEMS_CURRENT,
     API_VOLUME,
@@ -45,6 +46,7 @@ async def test_subscribes_to_everything_it_polls(
         API_SOURCES,
         API_NIGHT_MODE,
         API_EQUALIZER,
+        API_POSITION,
     }
 
 

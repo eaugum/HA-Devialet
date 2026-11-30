@@ -16,6 +16,7 @@ from custom_components.devialet.const import (
     API_DEVICES_CURRENT,
     API_EQUALIZER,
     API_NIGHT_MODE,
+    API_POSITION,
     API_SOURCES,
     API_SYSTEMS_CURRENT,
     API_VOLUME,
@@ -73,6 +74,7 @@ def device_state() -> dict[str, Any]:
         API_SOURCES: copy.deepcopy(SOURCES),
         API_NIGHT_MODE: {"nightMode": "off"},
         API_EQUALIZER: {"enabled": True, "preset": "flat"},
+        API_POSITION: {"error": {"code": "PositionNotAvailable"}},
     }
 
 

@@ -21,6 +21,7 @@ from .const import (
     API_PAUSE,
     API_PLAY,
     API_PLAY_SOURCE,
+    API_POSITION,
     API_PREVIOUS,
     API_SOURCES,
     API_SYSTEM_POWER_OFF,
@@ -186,6 +187,10 @@ class DevialetAPI:
         """Return the current playback state."""
         return await self.get(API_CURRENT_SOURCE)
 
+    async def get_position(self) -> dict[str, Any]:
+        """Return the playback position in ms. An error if the source has none."""
+        return await self.get(API_POSITION)
+
     async def get_sources(self) -> dict[str, Any]:
         """Return the available sources."""
         return await self.get(API_SOURCES)
@@ -235,6 +240,10 @@ class DevialetAPI:
     async def previous_track(self) -> None:
         """Go to the previous track."""
         await self.post(API_PREVIOUS)
+
+    async def seek(self, position: float) -> None:
+        """Seek to a position in seconds."""
+        await self.post(API_POSITION, {"position": round(position * 1000)})
 
     async def play_source(self, source_id: str) -> None:
         """Switch to and play a source."""
