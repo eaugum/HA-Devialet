@@ -47,7 +47,6 @@ SUPPORTED_FEATURES = (
     | MediaPlayerEntityFeature.PREVIOUS_TRACK
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.SELECT_SOUND_MODE
-    | MediaPlayerEntityFeature.TURN_OFF
 )
 
 # EQ preset <-> sound mode name shown in the UI
@@ -102,7 +101,7 @@ async def async_setup_entry(
         "async_set_custom_eq",
     )
     platform.async_register_entity_service(
-        SERVICE_POWER_OFF_SYSTEM, None, "async_turn_off"
+        SERVICE_POWER_OFF_SYSTEM, None, "async_power_off"
     )
     platform.async_register_entity_service(
         SERVICE_REBOOT_SYSTEM, None, "async_reboot"
@@ -293,8 +292,8 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         await self.coordinator.api.set_eq_preset(preset)
 
     @devialet_command
-    async def async_turn_off(self) -> None:
-        """Power off the system. It can't be powered on again over IP."""
+    async def async_power_off(self) -> None:
+        """Service: power off the system. It can't be powered on again over IP."""
         await self.coordinator.api.power_off_system()
 
     @devialet_command

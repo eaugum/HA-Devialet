@@ -38,16 +38,38 @@
     }
   },
   "entity": {
+    "button": {
+      "reboot": {
+        "name": "Reboot"
+      },
+      "power_off": {
+        "name": "Power off"
+      }
+    },
     "sensor": {
-      "volume": { "name": "Volume" },
-      "playback_state": { "name": "Playback state" },
-      "artist": { "name": "Artist" },
-      "track": { "name": "Track" },
-      "album": { "name": "Album" },
-      "stream_info": { "name": "Stream info" }
+      "volume": {
+        "name": "Volume"
+      },
+      "playback_state": {
+        "name": "Playback state"
+      },
+      "artist": {
+        "name": "Artist"
+      },
+      "track": {
+        "name": "Track"
+      },
+      "album": {
+        "name": "Album"
+      },
+      "stream_info": {
+        "name": "Stream info"
+      }
     },
     "switch": {
-      "night_mode": { "name": "Night mode" }
+      "night_mode": {
+        "name": "Night mode"
+      }
     }
   },
   "services": {
@@ -90,8 +112,8 @@
       "description": "Powers off the Devialet system. It can't be powered on again over the network."
     },
     "reboot_system": {
-      "name": "Restart system",
-      "description": "Restarts the Devialet device. Requires DOS 2.16 or newer."
+      "name": "Reboot system",
+      "description": "Reboots the Devialet device. Requires DOS 2.16 or newer."
     }
   }
 }

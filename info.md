@@ -3,8 +3,8 @@
 Control a Devialet speaker over the local IP Control API.
 
 - Media player with playback, volume, source, cover art and EQ presets as sound modes
-- Night mode switch and restart button (DOS 2.16+), when the speaker supports them
-- Actions for night mode, EQ presets, custom EQ, power off and restart
+- Night mode switch, plus Reboot (DOS 2.16+) and Power off buttons under Configuration
+- Actions for night mode, EQ presets, custom EQ, power off and reboot
 - Shows the speaker as unavailable when it can't be reached
 - Set up from the UI; you can change the IP address later
 

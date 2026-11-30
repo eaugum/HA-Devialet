@@ -17,6 +17,7 @@ from custom_components.devialet.const import (
     API_EQUALIZER,
     API_NIGHT_MODE,
     API_PLAY_SOURCE,
+    API_SYSTEM_POWER_OFF,
     API_SYSTEM_REBOOT,
     API_SYSTEMS_CURRENT,
     API_VOLUME,
@@ -24,7 +25,7 @@ from custom_components.devialet.const import (
 )
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -68,12 +69,19 @@ async def test_setup_creates_entities(
     assert state.attributes["reboot_supported"] is True
 
     features = state.attributes["supported_features"]
-    assert features & MediaPlayerEntityFeature.TURN_OFF
+    # Power off can't be undone over IP, so it's a config button, not turn_off.
+    assert not features & MediaPlayerEntityFeature.TURN_OFF
     assert not features & MediaPlayerEntityFeature.TURN_ON
     assert not features & MediaPlayerEntityFeature.BROWSE_MEDIA
 
     assert hass.states.get("switch.living_room_night_mode").state == "off"
-    assert hass.states.get("button.living_room_restart") is not None
+    registry = er.async_get(hass)
+    for entity_id, name in (
+        ("button.living_room_reboot", "Living Room Reboot"),
+        ("button.living_room_power_off", "Living Room Power off"),
+    ):
+        assert hass.states.get(entity_id).attributes["friendly_name"] == name
+        assert registry.async_get(entity_id).entity_category is EntityCategory.CONFIG
     assert hass.states.get("sensor.living_room_playback_state").state == "playing"
     assert hass.states.get("sensor.living_room_stream_info").state == "aac"
 
@@ -88,6 +96,7 @@ async def test_unique_ids_are_unchanged(
     assert registry.async_get(PLAYER).unique_id == eid
     assert registry.async_get("switch.living_room_night_mode").unique_id == f"{eid}_night_mode"
     assert registry.async_get("sensor.living_room_volume").unique_id == f"{eid}_volume"
+    assert registry.async_get("button.living_room_reboot").unique_id == f"{eid}_restart"
 
 
 @pytest.mark.parametrize("version", ["2.9.0", "2.15.4"])
@@ -97,7 +106,8 @@ async def test_old_firmware_has_no_restart(
     """2.9.0 must not count as >= 2.16.0 (it did with string comparison)."""
     device_state[API_DEVICES_CURRENT]["release"] = {"canonicalVersion": version}
     await _setup(hass, aioclient_mock, config_entry, device_state)
-    assert hass.states.get("button.living_room_restart") is None
+    assert hass.states.get("button.living_room_reboot") is None
+    assert hass.states.get("button.living_room_power_off") is not None
     assert hass.states.get(PLAYER).attributes["reboot_supported"] is False
 
     with pytest.raises(HomeAssistantError, match="2.16"):
@@ -171,7 +181,7 @@ async def test_commands(
     hass: HomeAssistant, aioclient_mock, config_entry, device_state
 ) -> None:
     await _setup(hass, aioclient_mock, config_entry, device_state)
-    for endpoint in (API_VOLUME, API_EQUALIZER, API_NIGHT_MODE, API_SYSTEM_REBOOT,
+    for endpoint in (API_VOLUME, API_EQUALIZER, API_NIGHT_MODE, API_SYSTEM_REBOOT, API_SYSTEM_POWER_OFF,
                      API_PLAY_SOURCE.format(source_id="src-airplay")):
         aioclient_mock.post(f"{BASE}{endpoint}", json={})
 
@@ -183,7 +193,9 @@ async def test_commands(
     await call("media_player", "select_sound_mode", {"entity_id": PLAYER, "sound_mode": "Voice"})
     await call(DOMAIN, "set_custom_eq", {"entity_id": PLAYER, "low": 3, "high": -1.5})
     await call(DOMAIN, "set_night_mode", {"entity_id": PLAYER, "night_mode": True})
-    await call("button", "press", {"entity_id": "button.living_room_restart"})
+    await call("button", "press", {"entity_id": "button.living_room_reboot"})
+    await call("button", "press", {"entity_id": "button.living_room_power_off"})
+    await call(DOMAIN, "power_off_system", {"entity_id": PLAYER})
 
     assert _posts(aioclient_mock) == [
         (API_VOLUME, {"volume": 29}),
@@ -192,6 +204,8 @@ async def test_commands(
         (API_EQUALIZER, {"preset": "custom", "customEqualization": {"low": {"gain": 3.0}, "high": {"gain": -1.5}}}),
         (API_NIGHT_MODE, {"nightMode": "on"}),
         (API_SYSTEM_REBOOT, {}),
+        (API_SYSTEM_POWER_OFF, {}),
+        (API_SYSTEM_POWER_OFF, {}),
     ]
 
 
@@ -239,3 +253,13 @@ async def test_unload(hass: HomeAssistant, aioclient_mock, config_entry, device_
     await _setup(hass, aioclient_mock, config_entry, device_state)
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_button_names_are_english_in_other_languages(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    """With HA in Norwegian, the restart button must not become 'Omstart'."""
+    hass.config.language = "nb"
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    state = hass.states.get("button.living_room_reboot")
+    assert state.attributes["friendly_name"] == "Living Room Reboot"

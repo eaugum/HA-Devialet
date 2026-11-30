@@ -10,8 +10,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Media player: play, pause, next and previous track, volume, mute, source selection and cover art
 - Equalizer presets as sound modes (Flat, Voice, Custom), plus custom low and high gain
 - Night mode switch, if the speaker supports it
-- Restart button (DOS 2.16 or newer)
-- Power off (turning off the media player)
+- Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
 - Sensors for playback state and stream info (codec and lossless)
 - Speakers that can't be reached show as unavailable
 - You can change the IP address without removing the integration
@@ -39,9 +38,10 @@ To change the IP address later, open the integration's menu (⋮) and choose **R
 
 | Entity | Notes |
 | --- | --- |
-| `media_player.<name>` | Main entity. Turning it off powers off the system. |
+| `media_player.<name>` | Main entity. |
 | `switch.<name>_night_mode` | Only created if the speaker supports night mode. |
-| `button.<name>_restart` | Only created on DOS 2.16 or newer. |
+| `button.<name>_reboot` | Under Configuration. Only created on DOS 2.16 or newer. |
+| `button.<name>_power_off` | Under Configuration. Powers off the system. |
 | `sensor.<name>_playback_state` | `playing`, `paused`, … |
 | `sensor.<name>_stream_info` | Codec, e.g. `aac` or `flac (Lossless)`. |
 | `sensor.<name>_volume`, `_artist`, `_track`, `_album` | Duplicates of the media player attributes. Disabled by default for new installs. |
@@ -76,8 +76,12 @@ data:
 
 ## Limitations
 
-- After a power off, the speaker can't be turned on again over the network.
+- After a power off, the speaker can't be turned on again over the network. That's why power off is a configuration button and not the media player's off switch.
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Development
 
