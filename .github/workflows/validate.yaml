@@ -19,8 +19,6 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Remove once the repo has a description, topics and a brand in home-assistant/brands
-          ignore: brands description topics
 
   tests:
     runs-on: ubuntu-latest
