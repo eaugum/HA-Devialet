@@ -6,17 +6,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfFrequency
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity
+
+# Read-only; the coordinator does the fetching.
+PARALLEL_UPDATES = 0
 
 
 def _section(data: dict[str, Any] | None, key: str) -> dict[str, Any]:
@@ -48,6 +52,18 @@ def _stream_attrs(data: dict[str, Any] | None) -> dict[str, Any]:
         "lossless": info.get("lossless", False),
         "supported": info.get("supported", True),
     }
+
+
+def _stream_number(key: str) -> Callable[[dict[str, Any] | None], StateType]:
+    """Return a positive number from the stream info, or None (live sources may report 0)."""
+
+    def value(data: dict[str, Any] | None) -> StateType:
+        number = _stream_info(data).get(key)
+        if isinstance(number, bool) or not isinstance(number, int | float) or number <= 0:
+            return None
+        return number
+
+    return value
 
 
 def _playback_attrs(data: dict[str, Any] | None) -> dict[str, Any]:
@@ -108,6 +124,32 @@ SENSORS: tuple[DevialetSensorDescription, ...] = (
         translation_key="stream_info",
         value_fn=_stream_value,
         attrs_fn=_stream_attrs,
+    ),
+    DevialetSensorDescription(
+        key="sample_rate",
+        translation_key="sample_rate",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        suggested_unit_of_measurement=UnitOfFrequency.KILOHERTZ,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_stream_number("samplingRate"),
+    ),
+    DevialetSensorDescription(
+        key="bit_depth",
+        translation_key="bit_depth",
+        native_unit_of_measurement="bit",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_stream_number("bitDepth"),
+    ),
+    DevialetSensorDescription(
+        key="channels",
+        translation_key="channels",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _stream_info(data).get("channels") or None,
     ),
 )
 

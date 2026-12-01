@@ -89,6 +89,15 @@
       },
       "stream_info": {
         "name": "Stream info"
+      },
+      "sample_rate": {
+        "name": "Sample rate"
+      },
+      "bit_depth": {
+        "name": "Bit depth"
+      },
+      "channels": {
+        "name": "Channels"
       }
     },
     "switch": {

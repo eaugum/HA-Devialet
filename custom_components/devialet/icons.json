@@ -36,6 +36,15 @@
       },
       "stream_info": {
         "default": "mdi:information-outline"
+      },
+      "sample_rate": {
+        "default": "mdi:sine-wave"
+      },
+      "bit_depth": {
+        "default": "mdi:waveform"
+      },
+      "channels": {
+        "default": "mdi:speaker-multiple"
       }
     },
     "switch": {
