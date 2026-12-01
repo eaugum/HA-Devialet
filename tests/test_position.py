@@ -120,6 +120,25 @@ async def test_pause_keeps_the_position_reached(
     assert state.attributes["media_position_updated_at"] == dt_util.utcnow()
 
 
+async def test_paused_position_is_whole_milliseconds(
+    hass: HomeAssistant,
+    aioclient_mock,
+    config_entry,
+    device_state,
+    push: FakePush,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The estimate has sub-ms float noise (149.37124599999999 on a real device)."""
+    push.available = True
+    _track(device_state, 30000)
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+
+    freezer.tick(timedelta(seconds=10, microseconds=123456))
+    push.send(API_CURRENT_SOURCE, {**TRACK, "playingState": "paused"})
+    await _settle()
+    assert hass.states.get(PLAYER).attributes["media_position"] == 40.123
+
+
 async def test_poll_keeps_position_when_on_track(
     hass: HomeAssistant,
     aioclient_mock,
