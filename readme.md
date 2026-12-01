@@ -49,6 +49,7 @@ If a speaker gets a new IP address, the integration picks it up when the speaker
 | `button.<name>_power_off` | Under Configuration. Powers off the system. |
 | `sensor.<name>_playback_state` | `playing`, `paused`, … |
 | `sensor.<name>_stream_info` | Codec, e.g. `aac` or `flac (Lossless)`. |
+| `sensor.<name>_sample_rate`, `_bit_depth`, `_channels` | Stream details, under Diagnostic. Disabled by default; unknown for sources that don't report them. |
 | `sensor.<name>_volume`, `_artist`, `_track`, `_album` | Duplicates of the media player attributes. Disabled by default for new installs. |
 
 The media player also has these attributes: `firmware_version`, `reboot_supported`, `eq_preset`, `eq_low`, `eq_high`, `audio_codec`, `audio_lossless`, `source_device` and `local_ip`.
