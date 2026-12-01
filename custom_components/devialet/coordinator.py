@@ -74,7 +74,8 @@ def _rebase_position(
     if position is None or was_playing == _is_playing(new):
         return position
     now = dt_util.utcnow()
-    return {"position": _estimate(position, was_playing, now), "updated_at": now}
+    # Whole ms, as the device reports it; the estimate carries float noise.
+    return {"position": round(_estimate(position, was_playing, now)), "updated_at": now}
 
 
 def _apply_position(
