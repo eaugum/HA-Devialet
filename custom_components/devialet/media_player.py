@@ -37,17 +37,35 @@ from .entity import DevialetEntity, devialet_command
 
 PARALLEL_UPDATES = 1
 
-SUPPORTED_FEATURES = (
+# Always offered. STOP (which pauses) stays even when the source can't pause,
+# so automations that stop every player don't fail on this one.
+BASE_FEATURES = (
     MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.VOLUME_SET
     | MediaPlayerEntityFeature.VOLUME_MUTE
-    | MediaPlayerEntityFeature.PLAY
-    | MediaPlayerEntityFeature.PAUSE
     | MediaPlayerEntityFeature.STOP
-    | MediaPlayerEntityFeature.NEXT_TRACK
-    | MediaPlayerEntityFeature.PREVIOUS_TRACK
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.SELECT_SOUND_MODE
+)
+
+# The source's availableOperations, as Home Assistant's own devialet
+# integration maps them.
+OPERATION_FEATURES = {
+    "play": MediaPlayerEntityFeature.PLAY,
+    "pause": MediaPlayerEntityFeature.PAUSE,
+    "next": MediaPlayerEntityFeature.NEXT_TRACK,
+    "previous": MediaPlayerEntityFeature.PREVIOUS_TRACK,
+    "seek": MediaPlayerEntityFeature.SEEK,
+}
+
+# When the source doesn't report its operations (or nothing is playing),
+# offer the playback controls the integration always had.
+DEFAULT_FEATURES = (
+    BASE_FEATURES
+    | MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
 )
 
 # EQ preset <-> sound mode name shown in the UI
@@ -197,15 +215,16 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
-        """Return the features, with seek only when the source supports it."""
+        """Return the features, with playback controls the source supports."""
         operations = self._get("playback").get("availableOperations")
-        if isinstance(operations, list):
-            can_seek = "seek" in operations
-        else:
-            can_seek = self.media_duration is not None
-        if can_seek:
-            return SUPPORTED_FEATURES | MediaPlayerEntityFeature.SEEK
-        return SUPPORTED_FEATURES
+        if not isinstance(operations, list):
+            if self.media_duration is not None:
+                return DEFAULT_FEATURES | MediaPlayerEntityFeature.SEEK
+            return DEFAULT_FEATURES
+        features = BASE_FEATURES
+        for operation in operations:
+            features |= OPERATION_FEATURES.get(operation, MediaPlayerEntityFeature(0))
+        return features
 
     @property
     def media_image_url(self) -> str | None:
