@@ -55,8 +55,6 @@ async def test_no_position_for_live_sources(
     assert "media_duration" not in state.attributes
     assert "media_position" not in state.attributes
     assert not state.attributes["supported_features"] & MediaPlayerEntityFeature.SEEK
-    # Other features don't depend on the source.
-    assert state.attributes["supported_features"] & MediaPlayerEntityFeature.NEXT_TRACK
 
 
 async def test_seek(

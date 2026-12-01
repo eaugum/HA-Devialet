@@ -84,7 +84,7 @@ data:
 
 - After a power off, the speaker can't be turned on again over the network. That's why power off is a configuration button and not the media player's off switch.
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
-- Live sources such as Optical have no track length or position, so seeking is only offered when the source supports it.
+- The playback buttons follow what the current source supports. On Optical, for example, only play and stop are offered, with no pause, next, previous or seek. Volume, mute, source, sound mode and stop are always available.
 
 ## Troubleshooting
 
