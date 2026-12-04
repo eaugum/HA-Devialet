@@ -56,6 +56,22 @@ API_SYSTEM_POWER_OFF = f"{API_BASE}/systems/current/powerOff"
 API_SYSTEM_REBOOT = f"{API_BASE}/devices/current/restart"
 API_NOTIFICATIONS = f"{API_BASE}/notifications"
 
+# Source type -> name shown in the UI
+SOURCE_NAMES = {
+    "spotifyconnect": "Spotify Connect",
+    "airplay2": "AirPlay",
+    "upnp": "UPnP/DLNA",
+    "optical": "Optical",
+}
+# Sources that can't be selected over IP Control
+HIDDEN_SOURCES = {"bluetooth", "raat"}
+
+
+def source_name(source_type: str) -> str:
+    """Return the name shown for a source type."""
+    return SOURCE_NAMES.get(source_type.lower(), source_type)
+
+
 # EQ presets
 EQ_PRESET_FLAT = "flat"
 EQ_PRESET_VOICE = "voice"
