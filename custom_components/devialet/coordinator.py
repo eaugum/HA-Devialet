@@ -10,6 +10,7 @@ from awesomeversion import AwesomeVersion, AwesomeVersionException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -24,8 +25,10 @@ from .const import (
     API_VOLUME,
     DOMAIN,
     FEATURE_NIGHT_MODE,
+    HIDDEN_SOURCES,
     PUSH_SCAN_INTERVAL,
     REBOOT_MIN_VERSION,
+    source_name,
 )
 from .devialet_api import DevialetAPI, DevialetApiError, DevialetConnectionError
 
@@ -230,6 +233,30 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _rebase_position(self.data, data), _is_playing(data), data["position"]
         )
         return data
+
+    @property
+    def sources(self) -> dict[str, str]:
+        """Map the names of sources that can be selected to their IDs."""
+        sources: dict[str, str] = {}
+        for source in ((self.data or {}).get("sources") or {}).get("sources") or []:
+            source_type = source.get("type")
+            source_id = source.get("sourceId")
+            if source_type and source_id and source_type.lower() not in HIDDEN_SOURCES:
+                sources.setdefault(source_name(source_type), source_id)
+        return sources
+
+    @property
+    def current_source(self) -> str | None:
+        """Return the name of the current source."""
+        playback = (self.data or {}).get("playback") or {}
+        source_type = (playback.get("source") or {}).get("type")
+        return source_name(source_type) if source_type else None
+
+    async def async_select_source(self, name: str) -> None:
+        """Switch to and play the source with this name."""
+        if (source_id := self.sources.get(name)) is None:
+            raise HomeAssistantError(f"Unknown source: {name}")
+        await self.api.play_source(source_id)
 
     @property
     def equalizer(self) -> dict[str, Any]:

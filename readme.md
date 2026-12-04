@@ -42,6 +42,7 @@ If a speaker gets a new IP address, the integration picks it up when the speaker
 | Entity | Notes |
 | --- | --- |
 | `media_player.<name>` | Main entity. |
+| `select.<name>_source` | The source to play, for switching from the device page or a dashboard without opening the player. Unknown while the speaker plays a source that can't be selected, like Bluetooth. |
 | `select.<name>_eq_preset` | Flat, Voice or Custom. Only created if the speaker has an equalizer. |
 | `number.<name>_eq_low`, `_eq_high` | Custom EQ gains in dB. Changing one selects the Custom preset. The range comes from the speaker (±6 dB in steps of 1 on a Phantom I), or ±12 dB in steps of 0.5 if it doesn't report one. |
 | `switch.<name>_night_mode` | Only created if the speaker supports night mode. |

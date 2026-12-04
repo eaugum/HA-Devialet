@@ -76,22 +76,10 @@ SOUND_MODES = {
 }
 SOUND_MODE_TO_PRESET = {name: preset for preset, name in SOUND_MODES.items()}
 
-SOURCE_NAMES = {
-    "spotifyconnect": "Spotify Connect",
-    "airplay2": "AirPlay",
-    "upnp": "UPnP/DLNA",
-    "optical": "Optical",
-}
 # Inputs whose "playing" only means a signal is connected, not that it's audible
 LIVE_INPUTS = {"optical"}
-# Sources that can't be selected over IP Control
-HIDDEN_SOURCES = {"bluetooth", "raat"}
 
 EQ_GAIN = vol.All(vol.Coerce(float), vol.Range(min=-12.0, max=12.0))
-
-
-def _source_name(source_type: str) -> str:
-    return SOURCE_NAMES.get(source_type.lower(), source_type)
 
 
 async def async_setup_entry(
@@ -239,26 +227,14 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         return self._metadata.get("coverArtUrl") or None
 
     @property
-    def _sources(self) -> dict[str, str]:
-        """Map selectable source names to source IDs."""
-        sources: dict[str, str] = {}
-        for source in self._get("sources").get("sources") or []:
-            source_type = source.get("type")
-            source_id = source.get("sourceId")
-            if source_type and source_id and source_type.lower() not in HIDDEN_SOURCES:
-                sources.setdefault(_source_name(source_type), source_id)
-        return sources
-
-    @property
     def source(self) -> str | None:
         """Return the current source."""
-        source_type = (self._get("playback").get("source") or {}).get("type")
-        return _source_name(source_type) if source_type else None
+        return self.coordinator.current_source
 
     @property
     def source_list(self) -> list[str] | None:
         """Return the selectable sources."""
-        return list(self._sources) or None
+        return list(self.coordinator.sources) or None
 
     @property
     def sound_mode(self) -> str | None:
@@ -296,9 +272,7 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     @devialet_command
     async def async_select_source(self, source: str) -> None:
         """Select a source."""
-        if (source_id := self._sources.get(source)) is None:
-            raise HomeAssistantError(f"Unknown source: {source}")
-        await self.coordinator.api.play_source(source_id)
+        await self.coordinator.async_select_source(source)
 
     @devialet_command
     async def async_volume_up(self) -> None:
