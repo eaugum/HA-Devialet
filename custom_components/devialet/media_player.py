@@ -82,6 +82,8 @@ SOURCE_NAMES = {
     "upnp": "UPnP/DLNA",
     "optical": "Optical",
 }
+# Inputs whose "playing" only means a signal is connected, not that it's audible
+LIVE_INPUTS = {"optical"}
 # Sources that can't be selected over IP Control
 HIDDEN_SOURCES = {"bluetooth", "raat"}
 
@@ -148,8 +150,13 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     @property
     def state(self) -> MediaPlayerState:
         """Return the playback state."""
-        playing_state = self._get("playback").get("playingState")
+        playback = self._get("playback")
+        playing_state = playback.get("playingState")
         if playing_state == "playing":
+            # A TV keeps sending silence over optical when paused, and the
+            # device reports it as playing, so it can't tell there's sound.
+            if (playback.get("source") or {}).get("type", "").lower() in LIVE_INPUTS:
+                return MediaPlayerState.ON
             return MediaPlayerState.PLAYING
         if playing_state == "paused":
             return MediaPlayerState.PAUSED
