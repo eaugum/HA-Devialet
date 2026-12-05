@@ -13,11 +13,13 @@ from yarl import URL
 from custom_components.devialet.stream import (
     STREAM_URL,
     DevialetStreamView,
+    _async_follow_redirects,
     alternative_urls,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
+STREAM = "custom_components.devialet.stream"
 STATION = "https://radio.invalid/p3_mp3_h?token=1"
 AUDIO = b"ID3" + bytes(range(256)) * 200
 
@@ -30,21 +32,66 @@ async def http(hass: HomeAssistant) -> None:
     hass.http.register_view(DevialetStreamView())
 
 
-def proxied_path(hass: HomeAssistant, url: str = STATION) -> str:
+async def alternatives(hass: HomeAssistant, url: str) -> list[str]:
+    return [alternative async for alternative in alternative_urls(hass, url)]
+
+
+async def proxied_path(hass: HomeAssistant, url: str = STATION) -> str:
     """The signed path the speaker is handed for url, without the host."""
-    proxied = URL(list(alternative_urls(hass, url))[-1])
+    with patch(f"{STREAM}._async_follow_redirects", return_value=url):
+        proxied = URL((await alternatives(hass, url))[-1])
     return str(proxied.relative())
 
 
-async def test_http_url_has_no_alternatives(hass: HomeAssistant) -> None:
-    assert list(alternative_urls(hass, "http://radio.invalid/a.mp3")) == []
+async def test_http_url_has_no_alternatives(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get("http://radio.invalid/a.mp3")
+    assert await alternatives(hass, "http://radio.invalid/a.mp3") == []
 
 
-async def test_https_alternatives(hass: HomeAssistant, http: None) -> None:
-    plain, proxied = alternative_urls(hass, STATION)
+async def test_https_alternatives(
+    hass: HomeAssistant, http: None, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(STATION)
+    plain, proxied = await alternatives(hass, STATION)
     assert plain == "http://radio.invalid/p3_mp3_h?token=1"
     assert proxied.startswith(f"http://ha.invalid:8123{STREAM_URL}/")
     assert "authSig=" in proxied
+
+
+async def test_redirect_to_http_is_the_alternative(
+    hass: HomeAssistant, http: None
+) -> None:
+    target = "http://cdn.invalid/p3musikk_mp3_h"
+    with patch(f"{STREAM}._async_follow_redirects", return_value=target):
+        assert await alternatives(hass, "http://lyd.invalid/p3musikk") == [target]
+
+
+async def test_redirect_to_https_is_tried_over_http(
+    hass: HomeAssistant, http: None
+) -> None:
+    target = "https://cdn.invalid/p3musikk_mp3_h"
+    with patch(f"{STREAM}._async_follow_redirects", return_value=target):
+        plain, proxied = await alternatives(hass, "https://lyd.invalid/p3musikk")
+    assert plain == "http://cdn.invalid/p3musikk_mp3_h"
+    # The stream passed on through Home Assistant skips the redirect too.
+    with patch(f"{STREAM}._async_follow_redirects", return_value=target):
+        assert proxied == (await alternatives(hass, target))[-1]
+
+
+async def test_redirects_are_followed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(STATION)
+    assert await _async_follow_redirects(hass, STATION) == STATION
+
+
+async def test_unreachable_url_is_kept(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(STATION, exc=ClientError("down"))
+    assert await _async_follow_redirects(hass, STATION) == STATION
 
 
 async def test_stream_is_passed_on(
@@ -60,7 +107,7 @@ async def test_stream_is_passed_on(
     )
     client = await hass_client_no_auth()
 
-    response = await client.get(proxied_path(hass))
+    response = await client.get(await proxied_path(hass))
 
     assert response.status == 200
     assert response.headers["Content-Type"] == "audio/mpeg"
@@ -79,7 +126,7 @@ async def test_head_has_headers_only(
     aioclient_mock.get(STATION, content=AUDIO, headers={"Content-Type": "audio/aac"})
     client = await hass_client_no_auth()
 
-    response = await client.head(proxied_path(hass))
+    response = await client.head(await proxied_path(hass))
 
     assert response.status == 200
     assert response.headers["Content-Type"] == "audio/aac"
@@ -94,7 +141,7 @@ async def test_station_error_is_bad_gateway(
 ) -> None:
     aioclient_mock.get(STATION, status=404)
     client = await hass_client_no_auth()
-    assert (await client.get(proxied_path(hass))).status == 502
+    assert (await client.get(await proxied_path(hass))).status == 502
 
 
 async def test_station_unreachable_is_bad_gateway(
@@ -105,7 +152,7 @@ async def test_station_unreachable_is_bad_gateway(
 ) -> None:
     aioclient_mock.get(STATION, exc=ClientError("down"))
     client = await hass_client_no_auth()
-    assert (await client.get(proxied_path(hass))).status == 502
+    assert (await client.get(await proxied_path(hass))).status == 502
 
 
 @pytest.mark.parametrize(
@@ -127,7 +174,7 @@ async def test_stream_needs_a_signed_url(
     hass: HomeAssistant, http: None, hass_client_no_auth
 ) -> None:
     client = await hass_client_no_auth()
-    unsigned = proxied_path(hass).split("?", 1)[0]
+    unsigned = (await proxied_path(hass)).split("?", 1)[0]
     assert (await client.get(unsigned)).status == 401
 
 
@@ -147,7 +194,7 @@ async def test_speaker_hanging_up_ends_the_stream(
         raise ConnectionResetError
 
     with patch.object(web.StreamResponse, "write", hang_up):
-        response = await client.get(proxied_path(hass))
+        response = await client.get(await proxied_path(hass))
 
     assert response.status == 200
     assert writes == 1

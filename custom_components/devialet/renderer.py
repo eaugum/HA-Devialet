@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from asyncio import sleep
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 import logging
 from urllib.parse import urlparse
 
@@ -33,8 +33,9 @@ MEDIA_RENDERER_STS = (
 # The DIDL class that has artist, album and album art
 MUSIC_TRACK = "object.item.audioItem.musicTrack"
 
-# The UPnP error the renderer gives for a URL it can't fetch
-RESOURCE_NOT_FOUND = 716
+# The UPnP errors the renderer gives for a URL it can't fetch: 716 (resource
+# not found) for HTTPS, 714 (illegal MIME type) for a redirect.
+CANT_FETCH = (714, 716)
 
 # Seconds between transport state polls while waiting for a clip to end
 POLL_INTERVAL = 0.5
@@ -123,9 +124,10 @@ class DevialetRenderer:
     ) -> None:
         """Hand the renderer url, or another way to the same stream if it refuses.
 
-        The renderer refuses what it can't fetch, e.g. any HTTPS URL.
+        The renderer refuses what it can't fetch, e.g. any HTTPS URL or a
+        redirect. The alternatives are only looked up once it has refused.
         """
-        alternatives = alternative_urls(self._hass, url)
+        alternatives: AsyncIterator[str] | None = None
         while True:
             metadata = await device.construct_play_media_metadata(
                 url,
@@ -137,9 +139,11 @@ class DevialetRenderer:
             try:
                 await device.async_set_transport_uri(url, title, metadata)
             except UpnpActionError as err:
-                if err.error_code != RESOURCE_NOT_FOUND:
+                if err.error_code not in CANT_FETCH:
                     raise
-                if (alternative := next(alternatives, None)) is None:
+                if alternatives is None:
+                    alternatives = alternative_urls(self._hass, url)
+                if (alternative := await anext(alternatives, None)) is None:
                     raise
                 _LOGGER.debug("The renderer can't fetch %s, trying %s", url, alternative)
                 url = alternative

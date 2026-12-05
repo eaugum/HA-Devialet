@@ -151,7 +151,7 @@ automation:
 - On Optical the player shows **On**, not **Playing**. A TV keeps sending silence over optical when it is paused, and the speaker reports that as playing, so it can't tell whether there is sound. Use the TV's own entity to know whether something is playing.
 - After an announcement, only Optical is resumed. AirPlay, Spotify and Bluetooth aren't: start them again from the phone or app.
 - Announcements and playing URLs use the speaker's UPnP renderer, which Home Assistant finds over SSDP. Home Assistant and the speaker must be on the same subnet, and UPnP must be on in the Devialet app.
-- The speaker can't play HTTPS streams, and most radio stations are HTTPS. For those, the speaker gets the same stream over HTTP. If the station has none, Home Assistant fetches the stream and passes it on to the speaker for as long as it plays.
+- The speaker can't play HTTPS streams, and most radio stations are HTTPS. It doesn't follow redirects either. For those, the integration follows the redirects and gives the speaker the same stream over HTTP. If the station has none, Home Assistant fetches the stream and passes it on to the speaker for as long as it plays.
 - The first fraction of a second of an announcement can play at the UPnP source's previous volume. The speaker keeps a volume per source, so the announcement volume can only be set once the speaker has switched to UPnP.
 - When the volume is turned up from elsewhere or by a volume step, it can be above the max volume until the speaker reports it: about instantly with push, or up to the polling interval while push is down.
 
