@@ -22,6 +22,7 @@ from custom_components.devialet.renderer import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
+from homeassistant.setup import async_setup_component
 
 from .conftest import HOST
 
@@ -46,7 +47,7 @@ SOAP_FAULT = (
     '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
     "<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>"
     '<detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0">'
-    "<errorCode>701</errorCode><errorDescription>Transition not available"
+    "<errorCode>{code}</errorCode><errorDescription>{description}"
     "</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"
 )
 
@@ -62,7 +63,8 @@ class FakeRenderer:
     `states` are the answers to GetTransportInfo, one per call; the last one
     repeats. GONE refuses the connection instead. `transport_actions`, when
     set, is what GetCurrentTransportActions answers. `actions` records every
-    AVTransport action called.
+    AVTransport action called. SetAVTransportURI with a URL starting with one
+    of `unreachable` fails as the speaker does for a URL it can't fetch.
     """
 
     def __init__(self, states: list[str] | None = None) -> None:
@@ -71,6 +73,16 @@ class FakeRenderer:
         self.bodies: list[str] = []
         self.fault: str | None = None
         self.transport_actions: str | None = None
+        self.unreachable: list[str] = []
+
+    @property
+    def uris(self) -> list[str]:
+        """The URLs SetAVTransportURI was called with, in order."""
+        return [
+            body.split("<CurrentURI>", 1)[1].split("</CurrentURI>", 1)[0]
+            for action, body in zip(self.actions, self.bodies, strict=True)
+            if action == "SetAVTransportURI"
+        ]
 
     def serve(self, aioclient_mock: AiohttpClientMocker, location: str) -> None:
         base = location.rsplit("/", 1)[0]
@@ -104,7 +116,21 @@ class FakeRenderer:
                 method, url, exc=ClientConnectionError("refused")
             )
         if action == self.fault:
-            return AiohttpClientMockResponse(method, url, status=500, text=SOAP_FAULT)
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                status=500,
+                text=SOAP_FAULT.format(code=701, description="Transition not available"),
+            )
+        if action == "SetAVTransportURI" and any(
+            f"<CurrentURI>{prefix}" in body for prefix in self.unreachable
+        ):
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                status=500,
+                text=SOAP_FAULT.format(code=716, description="Resource not found"),
+            )
         args = ""
         if action == "GetTransportInfo":
             state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -591,3 +617,88 @@ async def test_timeout_is_rediscovered(
     assert renderer.location == NEW_LOCATION
     assert fake.actions == ["Stop"]
     assert discovered.lookups == 2
+
+
+STATION = "https://radio.invalid/p3.mp3"
+STATION_HTTP = "http://radio.invalid/p3.mp3"
+HA_URL = "http://ha.invalid:8123"
+
+
+@pytest.fixture
+async def station(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """A station that serves its stream over HTTPS and HTTP."""
+    assert await async_setup_component(hass, "http", {})
+    hass.config.internal_url = HA_URL
+    for url in (STATION, STATION_HTTP):
+        aioclient_mock.head(url, headers={"Content-Type": "audio/mpeg"})
+    aioclient_mock.head(
+        re.compile(f"^{re.escape(HA_URL)}/api/devialet/stream/"),
+        headers={"Content-Type": "audio/mpeg"},
+    )
+
+
+async def test_https_refused_plays_over_http(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    station: None,
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.unreachable = ["https://"]
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_play(STATION, "P3", "audio/mpeg")
+
+    assert fake.uris == [STATION, STATION_HTTP]
+    assert fake.actions[-1] == "Play"
+
+
+async def test_http_refused_too_plays_through_home_assistant(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    station: None,
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.unreachable = ["https://", STATION_HTTP]
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_play(STATION, "P3", "audio/mpeg")
+
+    proxied = fake.uris[-1]
+    assert fake.uris[:2] == [STATION, STATION_HTTP]
+    assert proxied.startswith(f"{HA_URL}/api/devialet/stream/")
+    assert "authSig=" in proxied
+    assert fake.actions[-1] == "Play"
+
+
+async def test_refused_everywhere_raises(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    station: None,
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.unreachable = ["http"]
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with pytest.raises(DevialetConnectionError, match="716"):
+        await renderer.async_play(STATION, "P3", "audio/mpeg")
+    assert len(fake.uris) == 3
+    assert "Play" not in fake.actions
+
+
+async def test_refused_http_url_has_no_alternative(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.unreachable = [MEDIA_URL]
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with pytest.raises(DevialetConnectionError, match="716"):
+        await renderer.async_play(MEDIA_URL, "Announcement", "audio/mpeg")
+    assert fake.uris == [MEDIA_URL]
