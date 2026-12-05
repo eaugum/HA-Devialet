@@ -51,6 +51,23 @@ Date: 2026-12-04. Covers five features chosen from the feature list:
 | S4 | Does the speaker already keep a separate volume per source? | **Feature 2 may not be needed** |
 | S5 | Does the speaker take a volume POST every 250 ms for 5 s without errors, and push each change? | Fade step interval |
 
+## Spike results (measured 2026-12-05)
+
+Run against the Phantom I at 10.1.2.40 with core `dlna_dmr` (`media_player.devialet_upnp`) and Google Translate TTS, polling IP Control and UPnP `GetTransportInfo` every 0.5 s.
+
+| # | Answer |
+|---|---|
+| S1 | Yes. About 0.6 s after `SetAVTransportURI`, IP Control reports source `upnp`, `playingState: playing`. Same from Optical, Spotify and AirPlay. |
+| S2 | Transport states in order: `NO_MEDIA_PRESENT` → `STOPPED` → `PLAYING` → `STOPPED`. `STOPPED` comes right as the clip ends. IP Control follows about 0.5 s later with `playingState: paused`, and the source stays `upnp`. |
+| S3 | **Optical**: `play_source(optical id)` brings it back, playing. **Spotify**: the POST returns 200, but the speaker is left with no current source (`NoCurrentSource`) and the phone shows Spotify paused. A second POST gives HTTP 500. **AirPlay**: the POST returns 200, but the source stays `upnp`, paused. So `RESTORABLE_SOURCES = {"optical"}`. |
+| S4 | **The speaker keeps a volume per source itself.** Spotify set to 20, switch to Optical: 35 (Optical's own). Optical set to 30, Spotify again: 20. `upnp` has its own volume too (33 in every run). **Phase C is dropped.** |
+| S5 | 20 POSTs 250 ms apart: no failures, and every change is pushed on the notification websocket within about 50 ms. `FADE_MIN_INTERVAL = 0.25` holds. |
+
+Other findings:
+
+- **The renderer's port changes** every time the speaker leaves the `upnp` source (40611 → 45051 → 46817 in one session), and the `upnp` source gets a new `sourceId`. Core `dlna_dmr` kept working across the changes, so HA's SSDP cache picks up the new location. The Optical, Spotify and AirPlay source IDs stayed the same.
+- Because volume is per source, a volume set before the URL is played lands on the old source, not on `upnp`. See the open point under "1. Announcements and play_media".
+
 ## Decisions
 
 ### Shared: one way to change volume
@@ -72,7 +89,11 @@ All volume writes (media player, fade, cap, per source, announce) go through `Vo
 - Mute is left as it is.
 - With no current volume known, it raises `ServiceValidationError` (`volume_unknown`).
 
-### 2. Volume per source (only if S4 says the speaker doesn't do it itself)
+### 2. Volume per source: dropped
+
+The spike (S4) showed the speaker already does this. The original design is kept below for reference.
+
+#### Original design
 
 - Option **Remember volume per source** in **Configure** (`volume_per_source`, off by default).
 - Keyed by source **type** (`optical`, `spotifyconnect`, …), and stored with `helpers.storage.Store` under `devialet.<entry_id>.volumes`. The store is removed with the entry.
@@ -88,7 +109,7 @@ All volume writes (media player, fade, cap, per source, announce) go through `Vo
   1. Remember the source (ID and type), whether it was playing, the volume and mute. Stop any fade.
   2. Unmute. If **Announcement volume** (option `announce_volume`, 0 = keep, default 0) is set, set it, clamped to the cap.
   3. Play the URL over UPnP. Wait until the renderer has been `PLAYING` and then isn't (polled every 0.5 s). Give up after `ANNOUNCE_TIMEOUT = 300` s and stop it.
-  4. Always (in `finally`): put back the volume and mute. If something was playing on a restorable source (from S3; assumed `optical` and `spotifyconnect`), call `play_source(id)`.
+  4. Always (in `finally`): put back the volume and mute. If something was playing on a restorable source (from S3: only `optical`), call `play_source(id)`.
 - The renderer is found through HA's SSDP cache: match `ssdp_location` host to the configured host, or `upnp.serialNumber` to the device serial. The location is cached. On a connection error the cache is cleared and the call retried once. Not found raises `HomeAssistantError` (`renderer_not_found`), which tells the user to check that UPnP is on in the Devialet app.
 - Manifest: `dependencies: ["media_source", "ssdp"]`, `requirements: ["async-upnp-client>=0.45.0"]` (already installed with HA, so nothing new is downloaded).
 
@@ -107,7 +128,7 @@ One PR per phase, each followed by a merge and a non-prerelease GitHub release, 
 |---|---|---|
 | A | Quality scale (12) | 1.13.0 |
 | B | VolumeManager, volume cap (4), fade (3) | 1.14.0 |
-| C | Volume per source (2), if S4 calls for it | 1.15.0 |
+| C | Volume per source (2): **dropped** after the spike (S4) | — |
 | D | play_media and announcements (1) | 1.16.0 |
 
 The spike (Task 1) runs first, with the user at the speaker, because it decides C and the shape of D.
