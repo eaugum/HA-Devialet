@@ -14,6 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .announce import Announcer
 from .const import (
     API_CURRENT_SOURCE,
     API_DEVICES_CURRENT,
@@ -140,6 +141,7 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.renderer = DevialetRenderer(
             hass, api.host, lambda: self.device_info.get("serial")
         )
+        self.announcer = Announcer(self)
 
     async def async_fetch_static_info(self) -> None:
         """Fetch device and system info. Raises DevialetError on failure."""

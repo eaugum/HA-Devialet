@@ -8,6 +8,9 @@ CONF_SCAN_INTERVAL = "scan_interval"
 DEFAULT_SCAN_INTERVAL = 10
 MIN_SCAN_INTERVAL = 5
 MAX_SCAN_INTERVAL = 60
+# Volume for announcements, 0..100. 0 keeps the current volume.
+CONF_ANNOUNCE_VOLUME = "announce_volume"
+DEFAULT_ANNOUNCE_VOLUME = 0
 # Polling is only a fallback while push notifications are connected
 PUSH_SCAN_INTERVAL = 60
 

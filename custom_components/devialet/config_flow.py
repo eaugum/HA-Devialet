@@ -18,7 +18,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    CONF_ANNOUNCE_VOLUME,
     CONF_SCAN_INTERVAL,
+    DEFAULT_ANNOUNCE_VOLUME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MANUFACTURER,
@@ -181,6 +183,12 @@ class DevialetOptionsFlow(OptionsFlow):
                     vol.Coerce(int),
                     vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
                 ),
+                vol.Optional(
+                    CONF_ANNOUNCE_VOLUME,
+                    default=self.config_entry.options.get(
+                        CONF_ANNOUNCE_VOLUME, DEFAULT_ANNOUNCE_VOLUME
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

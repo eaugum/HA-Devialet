@@ -39,7 +39,8 @@
       "init": {
         "title": "Devialet options",
         "data": {
-          "scan_interval": "Update interval in seconds (5-60)"
+          "scan_interval": "Update interval in seconds (5-60)",
+          "announce_volume": "Announcement volume (0 keeps the current volume)"
         }
       }
     }

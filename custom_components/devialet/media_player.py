@@ -6,6 +6,7 @@ from typing import Any
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_ANNOUNCE,
     ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerDeviceClass,
@@ -43,6 +44,7 @@ BASE_FEATURES = (
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.SELECT_SOUND_MODE
     | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
     | MediaPlayerEntityFeature.BROWSE_MEDIA
 )
 
@@ -249,7 +251,10 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
-        """Play a URL or media source item over UPnP."""
+        """Play a URL or media source item over UPnP.
+
+        An announcement plays and then puts back what was playing.
+        """
         mime_type = media_type if "/" in media_type else None
         if media_source.is_media_source_id(media_id):
             sourced = await media_source.async_resolve_media(
@@ -261,7 +266,10 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
         title = extra.get("title") or "Home Assistant"
         try:
-            await self.coordinator.renderer.async_play(url, title, mime_type)
+            if kwargs.get(ATTR_MEDIA_ANNOUNCE):
+                await self.coordinator.announcer.async_announce(url, title, mime_type)
+            else:
+                await self.coordinator.renderer.async_play(url, title, mime_type)
         except RendererNotFound as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="renderer_not_found"
