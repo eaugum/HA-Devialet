@@ -41,7 +41,7 @@ Speakers on your network are discovered automatically and show up under **Settin
 
 If a speaker gets a new IP address, the integration picks it up when the speaker announces itself on the network. You can also change it yourself: open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. See [How data is updated](#how-data-is-updated).
 
-**Configure** also has **Announcement volume** (0–100, default 0). Announcements play at this volume, up to the max volume. At 0 they play at the volume the speaker uses for UPnP.
+**Configure** also has **Announcement volume** (0–100, default 0). Announcements play at this volume, up to the max volume. At 0 they play at the volume the speaker was at.
 
 ## Supported devices
 
@@ -151,7 +151,7 @@ automation:
 - On Optical the player shows **On**, not **Playing**. A TV keeps sending silence over optical when it is paused, and the speaker reports that as playing, so it can't tell whether there is sound. Use the TV's own entity to know whether something is playing.
 - After an announcement, only Optical is resumed. AirPlay, Spotify and Bluetooth aren't: start them again from the phone or app.
 - Announcements and playing URLs use the speaker's UPnP renderer, which Home Assistant finds over SSDP. Home Assistant and the speaker must be on the same subnet, and UPnP must be on in the Devialet app.
-- With an announcement volume set, the first fraction of a second of an announcement can play at the UPnP source's previous volume. The speaker keeps a volume per source, so it can only be set once the speaker has switched to UPnP.
+- The first fraction of a second of an announcement can play at the UPnP source's previous volume. The speaker keeps a volume per source, so the announcement volume can only be set once the speaker has switched to UPnP.
 - When the volume is turned up from elsewhere or by a volume step, it can be above the max volume until the speaker reports it: about instantly with push, or up to the polling interval while push is down.
 
 ## Troubleshooting

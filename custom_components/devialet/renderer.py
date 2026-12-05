@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from asyncio import sleep
 from collections.abc import Awaitable, Callable
 import logging
 from urllib.parse import urlparse
@@ -38,6 +39,11 @@ START_TIMEOUT = 10
 # Seconds to wait for the renderer to allow Play after a new URL
 CAN_PLAY_TIMEOUT = 5
 
+# Seconds to wait for HA's SSDP cache to show the renderer at a new location
+# after the old one refused, and between looks
+REDISCOVER_TIMEOUT = 5
+REDISCOVER_INTERVAL = 0.5
+
 # Transport states with media loaded that has to be stopped before a new URL
 ACTIVE_STATES = (TransportState.PLAYING, TransportState.PAUSED_PLAYBACK)
 
@@ -54,8 +60,9 @@ class DevialetRenderer:
 
     The renderer's port changes whenever the speaker leaves the upnp source,
     so its location is looked up in HA's SSDP cache rather than configured.
-    It's cached; on a connection error the cache is dropped, the location
-    looked up again and the call retried once.
+    It's cached; on a connection error the cache is dropped and the call
+    retried once, at the next location the SSDP cache shows. The cache only
+    changes when the speaker announces itself, which can take a few seconds.
     """
 
     def __init__(
@@ -132,31 +139,44 @@ class DevialetRenderer:
 
         Raises RendererNotFound, or DevialetConnectionError on any UPnP error.
         """
+        location = self.location or await self._async_find_location()
         for attempt in (1, 2):
             try:
-                await action(await self._async_device())
+                if self._device is None:
+                    self._device = await self._async_connect(location)
+                await action(self._device)
             except aiohttp.ClientConnectionError as err:
-                _LOGGER.debug("Renderer at %s unreachable: %r", self.location, err)
+                _LOGGER.debug("Renderer at %s unreachable: %r", location, err)
                 self._device = None
-                if attempt == 2:
+                if attempt == 2 or (
+                    moved := await self._async_find_new_location(location)
+                ) is None:
                     raise DevialetConnectionError(str(err)) from err
+                location = moved
             except (UpnpError, aiohttp.ClientError) as err:
                 raise DevialetConnectionError(str(err)) from err
             else:
                 return
 
-    async def _async_device(self) -> DmrDevice:
-        """Return the renderer, looking it up if it isn't cached."""
-        if self._device is None:
-            location = await self._async_find_location()
-            requester = AiohttpSessionRequester(
-                async_get_clientsession(self._hass), with_sleep=True
-            )
-            device = await UpnpFactory(requester, non_strict=True).async_create_device(
-                location
-            )
-            self._device = DmrDevice(device, None)
-        return self._device
+    async def _async_connect(self, location: str) -> DmrDevice:
+        """Read the renderer's description at location."""
+        requester = AiohttpSessionRequester(
+            async_get_clientsession(self._hass), with_sleep=True
+        )
+        device = await UpnpFactory(requester, non_strict=True).async_create_device(
+            location
+        )
+        return DmrDevice(device, None)
+
+    async def _async_find_new_location(self, failed: str) -> str | None:
+        """Wait for the SSDP cache to show the renderer somewhere other than failed."""
+        for attempt in range(int(REDISCOVER_TIMEOUT / REDISCOVER_INTERVAL) + 1):
+            if attempt:
+                await sleep(REDISCOVER_INTERVAL)
+            if (location := await self._async_find_location()) != failed:
+                return location
+        _LOGGER.debug("The renderer didn't show up elsewhere in %s s", REDISCOVER_TIMEOUT)
+        return None
 
     async def _async_find_location(self) -> str:
         """Find the renderer in HA's SSDP cache, by host or else by serial."""

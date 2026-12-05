@@ -65,10 +65,29 @@ class Announcer:
     async def async_announce(self, url: str, title: str, mime_type: str | None) -> None:
         """Play a URL as an announcement and wait until it's done.
 
+        It runs as a task of the config entry, so unloading the entry stops
+        it; the state is still put back, and this returns without an error.
+
         Raises RendererNotFound or DevialetError, after the state is put back.
         An error while putting it back is raised only if the announcement
         itself didn't fail.
         """
+        coordinator = self._coordinator
+        task = coordinator.config_entry.async_create_background_task(
+            coordinator.hass,
+            self._async_announce(url, title, mime_type),
+            f"{coordinator.name} announcement",
+        )
+        try:
+            # If the caller is cancelled, so is the announcement.
+            await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not task.cancelled() or (current is not None and current.cancelling()):
+                raise
+            _LOGGER.debug("Announcement stopped because the entry was unloaded")
+
+    async def _async_announce(self, url: str, title: str, mime_type: str | None) -> None:
         self._pending += 1
         try:
             async with self._lock:
@@ -110,12 +129,14 @@ class Announcer:
     ) -> None:
         coordinator = self._coordinator
         renderer = coordinator.renderer
-        await renderer.async_play(url, title, mime_type)
+        announce_volume = coordinator.config_entry.options.get(
+            CONF_ANNOUNCE_VOLUME, DEFAULT_ANNOUNCE_VOLUME
+        )
+        # 0 keeps the volume the speaker was at.
+        volume = announce_volume if announce_volume > 0 else snapshot.volume
         try:
-            volume = coordinator.config_entry.options.get(
-                CONF_ANNOUNCE_VOLUME, DEFAULT_ANNOUNCE_VOLUME
-            )
-            if snapshot.muted or volume > 0:
+            await renderer.async_play(url, title, mime_type)
+            if snapshot.muted or volume is not None:
                 on_upnp = await self._async_wait_for_source(
                     lambda playback: (_source(playback).get("type") or "").lower() == "upnp"
                 )
@@ -124,7 +145,7 @@ class Announcer:
                     await coordinator.api.unmute()
                     self._unmuted = True
                 # The speaker keeps a volume per source, so it's set once on upnp.
-                if volume > 0 and on_upnp:
+                if volume is not None and on_upnp:
                     await coordinator.volume.async_set(volume)
             try:
                 await renderer.async_wait_finished(ANNOUNCE_TIMEOUT)
@@ -133,11 +154,12 @@ class Announcer:
                     "Announcement still playing after %s s, stopping it", ANNOUNCE_TIMEOUT
                 )
                 await renderer.async_stop()
-        except asyncio.CancelledError:
+        except BaseException:
+            # Don't leave the clip playing, e.g. muted after a failed unmute.
             try:
                 await renderer.async_stop()
             except DevialetError as err:
-                _LOGGER.debug("Could not stop the cancelled announcement: %s", err)
+                _LOGGER.debug("Could not stop the announcement: %s", err)
             raise
 
     async def _async_wait_for_source(
@@ -166,16 +188,19 @@ class Announcer:
         coordinator = self._coordinator
         errors: list[DevialetError] = []
 
-        async def attempt(what: str, step: Callable[[], Awaitable[None]]) -> None:
+        async def attempt(what: str, step: Callable[[], Awaitable[None]]) -> bool:
             try:
                 await step()
             except DevialetError as err:
                 _LOGGER.warning("Could not %s after the announcement: %s", what, err)
                 errors.append(err)
+                return False
+            return True
 
-        if (source_id := snapshot.resume_source_id) is not None:
+        if (source_id := snapshot.resume_source_id) is not None and await attempt(
+            "resume the source", lambda: coordinator.api.play_source(source_id)
+        ):
             # The speaker brings back that source's own volume.
-            await attempt("resume the source", lambda: coordinator.api.play_source(source_id))
             await self._async_wait_for_source(
                 lambda playback: _source(playback).get("sourceId") == source_id
             )

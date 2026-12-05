@@ -180,6 +180,18 @@ def no_poll_delay() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def rediscover_waits() -> Iterator[list[float]]:
+    """Look in the SSDP cache again without waiting; record the waits."""
+    waits: list[float] = []
+
+    async def no_wait(delay: float) -> None:
+        waits.append(delay)
+
+    with patch("custom_components.devialet.renderer.sleep", new=no_wait):
+        yield waits
+
+
 def make_renderer(hass: HomeAssistant) -> DevialetRenderer:
     return DevialetRenderer(hass, HOST, lambda: SERIAL)
 
@@ -346,11 +358,56 @@ async def test_connection_error_twice_raises(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     aioclient_mock.get(LOCATION, exc=ClientConnectionError("refused"))
+    aioclient_mock.get(NEW_LOCATION, exc=ClientConnectionError("refused"))
+    discovered.sequence = [
+        [renderer_info(LOCATION, SERIAL)],
+        [renderer_info(NEW_LOCATION, SERIAL)],
+    ]
     renderer = make_renderer(hass)
 
     with pytest.raises(DevialetConnectionError):
         await renderer.async_stop()
     assert discovered.lookups == 2
+    assert renderer.location is None
+
+
+async def test_moved_renderer_waits_for_the_ssdp_cache(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    rediscover_waits: list[float],
+) -> None:
+    """The cache only changes once the speaker announces its new location."""
+    aioclient_mock.get(exact(LOCATION), exc=ClientConnectionError("refused"))
+    fake = FakeRenderer()
+    fake.serve(aioclient_mock, NEW_LOCATION)
+    old = [renderer_info(LOCATION, SERIAL)]
+    discovered.sequence = [old, old, old, [renderer_info(NEW_LOCATION, SERIAL)]]
+    renderer = make_renderer(hass)
+
+    await renderer.async_stop()
+
+    assert renderer.location == NEW_LOCATION
+    assert fake.actions == ["Stop"]
+    assert discovered.lookups == 4
+    assert rediscover_waits == [0.5, 0.5]
+
+
+async def test_moved_renderer_never_in_the_ssdp_cache_raises(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    rediscover_waits: list[float],
+) -> None:
+    aioclient_mock.get(exact(LOCATION), exc=ClientConnectionError("refused"))
+    renderer = make_renderer(hass)
+
+    with pytest.raises(DevialetConnectionError):
+        await renderer.async_stop()
+
+    # Looked again every 0.5 s for 5 s.
+    assert rediscover_waits == [0.5] * 10
+    assert discovered.lookups == 12
     assert renderer.location is None
 
 

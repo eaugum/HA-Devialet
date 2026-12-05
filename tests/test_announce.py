@@ -23,10 +23,11 @@ from custom_components.devialet.const import (
 )
 from custom_components.devialet.renderer import RendererNotFound
 from homeassistant.components.media_player import MediaPlayerEntityFeature as F
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .conftest import BASE, DEVICE_INFO, HOST, FakeRenderer
+from .conftest import BASE, DEVICE_INFO, HOST, FakePush, FakeRenderer
 from .test_init import PLAYER, _posts, _setup
 from .test_volume_cap import _set_cap
 
@@ -48,6 +49,9 @@ UPNP = {
 UPNP_PAUSED = {**UPNP, "playingState": "paused"}
 NO_SOURCE = {"error": {"code": "NoCurrentSource"}}
 PLAY_OPTICAL = API_PLAY_SOURCE.format(source_id="src-optical")
+# With announce_volume 0, the volume the speaker was at is set again on upnp,
+# which keeps its own.
+KEEP_VOLUME = (API_VOLUME, {"volume": 42})
 URL = "http://example.invalid/tts.mp3"
 
 
@@ -57,6 +61,7 @@ class Speaker:
     It switches to upnp when the renderer plays and back after play_source.
     Each GET moves one step through `coming`, so a test can make a switch
     take several polls. Set `unreachable` to make GETs fail to connect.
+    `posted_on` records the source type reported when each POST arrived.
     """
 
     def __init__(self, playback: dict[str, Any], renderer: FakeRenderer) -> None:
@@ -67,6 +72,7 @@ class Speaker:
         self.switches = True
         self.unreachable = False
         self.failing_posts: set[str] = set()
+        self.posted_on: list[str] = []
         self._renderer = renderer
         renderer.async_play = self._play
 
@@ -86,11 +92,16 @@ class Speaker:
 
     async def post(self, method, url, data) -> AiohttpClientMockResponse:
         endpoint = str(url).removeprefix(BASE)
+        self.posted_on.append(_source(self.playback).get("type", ""))
         if endpoint in self.failing_posts:
             return AiohttpClientMockResponse(method, url, json={"error": "refused"})
         if endpoint == PLAY_OPTICAL:
             self.coming = [*self.before_resume, OPTICAL]
         return AiohttpClientMockResponse(method, url, json={})
+
+
+def _source(playback: dict[str, Any]) -> dict[str, Any]:
+    return playback.get("source") or {}
 
 
 def _entry(announce_volume: int) -> MockConfigEntry:
@@ -190,31 +201,55 @@ async def test_announce_restores_optical(
     task = hass.async_create_task(_announce(hass))
     await _until(lambda: len(renderer.plays) == 1)
     assert renderer.plays == [(URL, "Home Assistant", None)]
-    assert _posts(aioclient_mock) == []
+    await _until(lambda: len(_posts(aioclient_mock)) == 1)
+    assert _posts(aioclient_mock) == [KEEP_VOLUME]
     renderer.finish()
     await task
 
-    # The speaker brings back Optical's own volume, so none is sent.
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    # The speaker brings back Optical's own volume, so it isn't set back.
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
     state = hass.states.get(PLAYER)
     assert state.attributes["source"] == "Optical"
     assert state.attributes["volume_level"] == 0.42
 
 
 async def test_sequential_announcements_both_restore_optical(
-    hass: HomeAssistant, aioclient_mock, config_entry, device_state, renderer
+    hass: HomeAssistant,
+    aioclient_mock,
+    config_entry,
+    device_state,
+    renderer,
+    push: FakePush,
 ) -> None:
+    push.available = True
     speaker = await _start(
         hass, aioclient_mock, config_entry, device_state, renderer, OPTICAL
     )
     # Right after play_source the speaker still reports upnp, paused.
     speaker.before_resume = [UPNP_PAUSED]
 
-    await _announce_and_finish(hass, renderer)
+    task = hass.async_create_task(_announce(hass))
+    await _until(lambda: len(renderer.plays) == 1)
+    # The speaker pushes the switch to upnp; nothing pushes Optical back.
+    push.send(API_CURRENT_SOURCE, UPNP)
+    await _until(lambda: _player_source(hass) == "upnp")
+    renderer.finish()
+    await task
     await _announce_and_finish(hass, renderer)
 
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {}), (PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [
+        KEEP_VOLUME,
+        (PLAY_OPTICAL, {}),
+        KEEP_VOLUME,
+        (PLAY_OPTICAL, {}),
+    ]
     assert speaker.playback == OPTICAL
+
+
+def _player_source(hass: HomeAssistant) -> str | None:
+    return hass.config_entries.async_entries(DOMAIN)[0].runtime_data.data["playback"][
+        "source"
+    ]["type"]
 
 
 async def test_announce_volume_option(
@@ -226,6 +261,22 @@ async def test_announce_volume_option(
 
     # Set to the cap once on upnp; not set back, as Optical has its own.
     assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 50}), (PLAY_OPTICAL, {})]
+
+
+async def test_announce_volume_zero_keeps_the_volume(
+    hass: HomeAssistant, aioclient_mock, device_state, renderer
+) -> None:
+    device_state[API_VOLUME] = {"volume": 15}
+    speaker = await _start(
+        hass, aioclient_mock, _entry(0), device_state, renderer, OPTICAL
+    )
+    speaker.before_upnp = [OPTICAL]
+
+    await _announce_and_finish(hass, renderer)
+
+    # Set on upnp, which keeps its own volume; Optical brings back its own.
+    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 15}), (PLAY_OPTICAL, {})]
+    assert speaker.posted_on == ["upnp", "upnp"]
 
 
 async def test_announce_volume_waits_for_upnp(
@@ -284,16 +335,17 @@ async def test_announce_unmutes_and_mutes_again(
 
     task = hass.async_create_task(_announce(hass))
     await _until(lambda: len(renderer.plays) == 1)
-    await _until(lambda: len(_posts(aioclient_mock)) == 1)
+    await _until(lambda: len(_posts(aioclient_mock)) == 2)
     # Unmuted only once the speaker reports upnp.
     assert speaker.playback == UPNP
-    assert _posts(aioclient_mock) == [(API_UNMUTE, {})]
+    assert _posts(aioclient_mock) == [(API_UNMUTE, {}), KEEP_VOLUME]
     renderer.finish()
     await task
 
     # Muted again once Optical is back.
     assert _posts(aioclient_mock) == [
         (API_UNMUTE, {}),
+        KEEP_VOLUME,
         (PLAY_OPTICAL, {}),
         (API_MUTE, {}),
     ]
@@ -306,7 +358,7 @@ async def test_announce_when_idle(
 
     await _announce_and_finish(hass, renderer)
 
-    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 42})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME]
 
 
 async def test_announce_does_not_resume_airplay(
@@ -317,7 +369,7 @@ async def test_announce_does_not_resume_airplay(
 
     await _announce_and_finish(hass, renderer)
 
-    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 42})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME]
 
 
 async def test_announce_does_not_resume_paused_optical(
@@ -328,7 +380,7 @@ async def test_announce_does_not_resume_paused_optical(
 
     await _announce_and_finish(hass, renderer)
 
-    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 42})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME]
 
 
 async def test_announcements_wait_for_each_other(
@@ -347,11 +399,11 @@ async def test_announcements_wait_for_each_other(
     await _until(lambda: len(renderer.plays) == 2)
     assert renderer.plays[1][0] == "http://example.invalid/2.mp3"
     # Nothing is put back while another announcement is waiting.
-    assert _posts(aioclient_mock) == []
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME]
 
     renderer.finish()
     await second
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME, (PLAY_OPTICAL, {})]
 
 
 async def test_failed_announce_in_a_burst_restores_once(
@@ -379,7 +431,7 @@ async def test_failed_announce_in_a_burst_restores_once(
     with pytest.raises(HomeAssistantError):
         await second
     await _until(lambda: len(renderer.plays) == 2)
-    assert _posts(aioclient_mock) == []
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME]
     renderer.finish()
     await third
 
@@ -387,7 +439,7 @@ async def test_failed_announce_in_a_burst_restores_once(
         "http://example.invalid/1.mp3",
         "http://example.invalid/3.mp3",
     ]
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, KEEP_VOLUME, (PLAY_OPTICAL, {})]
     assert speaker.playback == OPTICAL
 
 
@@ -431,6 +483,7 @@ async def test_restore_carries_on_after_a_failed_step(
     assert err.value.translation_key == "command_failed"
     assert _posts(aioclient_mock) == [
         (API_UNMUTE, {}),
+        KEEP_VOLUME,
         (PLAY_OPTICAL, {}),
         (API_MUTE, {}),
     ]
@@ -456,6 +509,7 @@ async def test_restore_error_keeps_the_announcement_error(
     assert err.value.translation_key == "renderer_not_found"
     assert _posts(aioclient_mock) == [
         (API_UNMUTE, {}),
+        KEEP_VOLUME,
         (PLAY_OPTICAL, {}),
         (API_MUTE, {}),
     ]
@@ -489,7 +543,7 @@ async def test_announce_timeout_stops_renderer(
     await _announce(hass)
 
     assert renderer.stops == 1
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
 
 
 async def test_cancelled_announce_stops_and_restores(
@@ -505,7 +559,7 @@ async def test_cancelled_announce_stops_and_restores(
         await task
 
     assert renderer.stops == 1
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
 
 
 async def test_cancelled_stop_failure_still_restores(
@@ -524,7 +578,7 @@ async def test_cancelled_stop_failure_still_restores(
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
 
 
 async def test_announce_cancelled_while_waiting_restores(
@@ -544,4 +598,80 @@ async def test_announce_cancelled_while_waiting_restores(
     await first
     assert len(renderer.plays) == 1
     assert renderer.stops == 0
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
+
+
+async def test_failed_unmute_stops_the_announcement(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, renderer
+) -> None:
+    speaker = await _start(
+        hass,
+        aioclient_mock,
+        config_entry,
+        device_state,
+        renderer,
+        {**OPTICAL, "muteState": "muted"},
+    )
+    speaker.failing_posts = {API_UNMUTE}
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _announce(hass)
+
+    assert err.value.translation_key == "command_failed"
+    # Not left playing muted; never unmuted, so not muted again.
+    assert renderer.stops == 1
+    assert _posts(aioclient_mock) == [(API_UNMUTE, {}), (PLAY_OPTICAL, {})]
+
+
+async def test_cancelled_while_starting_stops(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, renderer
+) -> None:
+    await _start(hass, aioclient_mock, config_entry, device_state, renderer, OPTICAL)
+    starting = asyncio.Event()
+
+    async def play(url: str, title: str, mime_type: str | None) -> None:
+        starting.set()
+        await asyncio.Event().wait()
+
+    renderer.async_play = play
+    task = hass.async_create_task(_announce(hass))
+    await _until(starting.is_set)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert renderer.stops == 1
     assert _posts(aioclient_mock) == [(PLAY_OPTICAL, {})]
+
+
+async def test_failed_resume_does_not_wait_for_the_source(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, renderer
+) -> None:
+    speaker = await _start(
+        hass, aioclient_mock, config_entry, device_state, renderer, OPTICAL
+    )
+    speaker.failing_posts = {PLAY_OPTICAL}
+
+    with pytest.raises(HomeAssistantError):
+        await _announce_and_finish(hass, renderer)
+
+    calls = [(method, str(url)) for method, url, _, _ in aioclient_mock.mock_calls]
+    after_resume = calls[calls.index(("POST", f"{BASE}{PLAY_OPTICAL}")) + 1 :]
+    # Only the read that stores the current source, no wait for Optical.
+    assert after_resume == [("GET", f"{BASE}{API_CURRENT_SOURCE}")]
+
+
+async def test_unload_stops_the_announcement(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, renderer
+) -> None:
+    await _start(hass, aioclient_mock, config_entry, device_state, renderer, OPTICAL)
+
+    task = hass.async_create_task(_announce(hass))
+    await _until(lambda: len(renderer.plays) == 1)
+    await _until(lambda: len(_posts(aioclient_mock)) == 1)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await task
+
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert renderer.stops == 1
+    assert _posts(aioclient_mock) == [KEEP_VOLUME, (PLAY_OPTICAL, {})]
