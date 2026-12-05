@@ -62,7 +62,8 @@ class DevialetRenderer:
     so its location is looked up in HA's SSDP cache rather than configured.
     It's cached; on a connection error the cache is dropped and the call
     retried once, at the next location the SSDP cache shows. The cache only
-    changes when the speaker announces itself, which can take a few seconds.
+    changes when the speaker announces itself, which can take a few seconds;
+    if it doesn't, the retry goes to the same location (a brief network drop).
     """
 
     def __init__(
@@ -148,11 +149,9 @@ class DevialetRenderer:
             except aiohttp.ClientConnectionError as err:
                 _LOGGER.debug("Renderer at %s unreachable: %r", location, err)
                 self._device = None
-                if attempt == 2 or (
-                    moved := await self._async_find_new_location(location)
-                ) is None:
+                if attempt == 2:
                     raise DevialetConnectionError(str(err)) from err
-                location = moved
+                location = await self._async_find_new_location(location)
             except (UpnpError, aiohttp.ClientError) as err:
                 raise DevialetConnectionError(str(err)) from err
             else:
@@ -168,15 +167,29 @@ class DevialetRenderer:
         )
         return DmrDevice(device, None)
 
-    async def _async_find_new_location(self, failed: str) -> str | None:
-        """Wait for the SSDP cache to show the renderer somewhere other than failed."""
+    async def _async_find_new_location(self, failed: str) -> str:
+        """Wait for the SSDP cache to show the renderer somewhere other than failed.
+
+        Returns failed if it doesn't within REDISCOVER_TIMEOUT. The renderer may
+        drop out of the cache while it announces itself again; RendererNotFound
+        is raised only if it's still missing at the end.
+        """
+        missing = False
         for attempt in range(int(REDISCOVER_TIMEOUT / REDISCOVER_INTERVAL) + 1):
             if attempt:
                 await sleep(REDISCOVER_INTERVAL)
-            if (location := await self._async_find_location()) != failed:
+            try:
+                location = await self._async_find_location()
+            except RendererNotFound:
+                missing = True
+                continue
+            missing = False
+            if location != failed:
                 return location
-        _LOGGER.debug("The renderer didn't show up elsewhere in %s s", REDISCOVER_TIMEOUT)
-        return None
+        if missing:
+            raise RendererNotFound(f"No UPnP renderer found for {self._host}")
+        _LOGGER.debug("The renderer didn't move in %s s, trying it again", REDISCOVER_TIMEOUT)
+        return failed
 
     async def _async_find_location(self) -> str:
         """Find the renderer in HA's SSDP cache, by host or else by serial."""

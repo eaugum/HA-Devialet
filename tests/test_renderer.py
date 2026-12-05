@@ -98,6 +98,8 @@ class FakeRenderer:
             self.actions.append(action)
             self.bodies.append(body)
         if action == "GetTransportInfo" and self.states[0] == GONE:
+            if len(self.states) > 1:
+                self.states.pop(0)
             return AiohttpClientMockResponse(
                 method, url, exc=ClientConnectionError("refused")
             )
@@ -405,10 +407,70 @@ async def test_moved_renderer_never_in_the_ssdp_cache_raises(
     with pytest.raises(DevialetConnectionError):
         await renderer.async_stop()
 
-    # Looked again every 0.5 s for 5 s.
+    # Looked again every 0.5 s for 5 s, then tried the same location again.
     assert rediscover_waits == [0.5] * 10
     assert discovered.lookups == 12
     assert renderer.location is None
+
+
+async def test_brief_network_drop_retries_the_same_location(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    rediscover_waits: list[float],
+) -> None:
+    """A dropped connection to a renderer that didn't move doesn't end the wait.
+
+    The requester retries a refused request twice itself, so it's refused 3 times.
+    """
+    fake = FakeRenderer(["PLAYING", GONE, GONE, GONE, "PLAYING", "STOPPED"])
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_wait_finished(5)
+
+    assert renderer.location == LOCATION
+    assert rediscover_waits == [0.5] * 10
+    # Played to the end at the same location.
+    assert fake.states == ["STOPPED"]
+
+
+async def test_renderer_briefly_missing_from_the_ssdp_cache(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    """While the speaker announces itself again, the cache may not have it."""
+    aioclient_mock.get(exact(LOCATION), exc=ClientConnectionError("refused"))
+    fake = FakeRenderer()
+    fake.serve(aioclient_mock, NEW_LOCATION)
+    discovered.sequence = [
+        [renderer_info(LOCATION, SERIAL)],
+        [],
+        [],
+        [renderer_info(NEW_LOCATION, SERIAL)],
+    ]
+    renderer = make_renderer(hass)
+
+    await renderer.async_stop()
+
+    assert renderer.location == NEW_LOCATION
+    assert fake.actions == ["Stop"]
+
+
+async def test_renderer_still_missing_from_the_ssdp_cache_raises(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    rediscover_waits: list[float],
+) -> None:
+    aioclient_mock.get(exact(LOCATION), exc=ClientConnectionError("refused"))
+    discovered.sequence = [[renderer_info(LOCATION, SERIAL)], []]
+    renderer = make_renderer(hass)
+
+    with pytest.raises(RendererNotFound):
+        await renderer.async_stop()
+
+    assert rediscover_waits == [0.5] * 10
+    assert discovered.lookups == 12
 
 
 async def test_upnp_error_raises(
