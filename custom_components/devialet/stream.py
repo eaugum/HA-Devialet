@@ -1,15 +1,18 @@
 """Other URLs to try for a stream the speaker won't take.
 
 The speaker's UPnP renderer can't fetch HTTPS: it refuses the URL with error
-716 (resource not found). Most radio stations also serve the same stream over
-plain HTTP. For the rest, Home Assistant fetches the stream and passes it on
-to the speaker over HTTP on the local network.
+716 (resource not found). It doesn't follow redirects either: it takes the
+redirect itself for the stream and refuses it with 714 (illegal MIME type).
+
+So the redirects are followed here first. Most radio stations serve the same
+stream over plain HTTP. For the rest, Home Assistant fetches the stream and
+passes it on to the speaker over HTTP on the local network.
 """
 from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from http import HTTPStatus
 import logging
 
@@ -27,6 +30,9 @@ STREAM_URL = "/api/devialet/stream"
 # A live stream has no end, so only connecting and each read time out.
 UPSTREAM_TIMEOUT = ClientTimeout(total=None, sock_connect=10, sock_read=30)
 
+# Seconds to wait for a stream's headers when following its redirects
+REDIRECT_TIMEOUT = ClientTimeout(total=10)
+
 # Bytes passed on to the speaker at a time
 CHUNK_SIZE = 16 * 1024
 
@@ -34,16 +40,41 @@ CHUNK_SIZE = 16 * 1024
 PASSED_HEADERS = (hdrs.CONTENT_TYPE, "icy-name", "icy-br", "icy-genre")
 
 
-def alternative_urls(hass: HomeAssistant, url: str) -> Iterator[str]:
-    """Yield the URLs to try if the speaker refuses url.
+async def alternative_urls(hass: HomeAssistant, url: str) -> AsyncIterator[str]:
+    """Yield the URLs to try if the speaker refuses url, in order.
 
-    Only HTTPS URLs have any: the same URL over HTTP, then the stream passed
-    on through Home Assistant.
+    They are where url redirects to, if that's HTTP; that URL over HTTP, if
+    it's HTTPS; and then the stream passed on through Home Assistant.
     """
-    if not url.lower().startswith("https://"):
-        return
-    yield "http://" + url[len("https://") :]
-    yield async_process_play_media_url(hass, f"{STREAM_URL}/{_encode(url)}")
+    final = await _async_follow_redirects(hass, url)
+    tried = {url}
+    if not _is_https(final):
+        candidates = [final]
+    else:
+        candidates = ["http://" + final[len("https://") :], None]
+    for candidate in candidates:
+        if candidate is None:
+            candidate = async_process_play_media_url(
+                hass, f"{STREAM_URL}/{_encode(final)}"
+            )
+        if candidate not in tried:
+            tried.add(candidate)
+            yield candidate
+
+
+async def _async_follow_redirects(hass: HomeAssistant, url: str) -> str:
+    """Return where url ends up, or url itself if that can't be found out."""
+    session = async_get_clientsession(hass)
+    try:
+        async with session.get(url, timeout=REDIRECT_TIMEOUT) as response:
+            return str(response.url)
+    except (ClientError, TimeoutError) as err:
+        _LOGGER.debug("Can't follow %s: %r", url, err)
+        return url
+
+
+def _is_https(url: str) -> bool:
+    return url.lower().startswith("https://")
 
 
 def _encode(url: str) -> str:
@@ -56,7 +87,7 @@ def _decode(token: str) -> str | None:
         url = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
     except (binascii.Error, UnicodeDecodeError):
         return None
-    return url if url.lower().startswith("https://") else None
+    return url if _is_https(url) else None
 
 
 class DevialetStreamView(HomeAssistantView):

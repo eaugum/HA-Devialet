@@ -64,7 +64,8 @@ class FakeRenderer:
     repeats. GONE refuses the connection instead. `transport_actions`, when
     set, is what GetCurrentTransportActions answers. `actions` records every
     AVTransport action called. SetAVTransportURI with a URL starting with one
-    of `unreachable` fails as the speaker does for a URL it can't fetch.
+    of `unreachable` fails as the speaker does for a URL it can't fetch (716),
+    and one starting with one of `redirects` as it does for a redirect (714).
     """
 
     def __init__(self, states: list[str] | None = None) -> None:
@@ -74,6 +75,7 @@ class FakeRenderer:
         self.fault: str | None = None
         self.transport_actions: str | None = None
         self.unreachable: list[str] = []
+        self.redirects: list[str] = []
 
     @property
     def uris(self) -> list[str]:
@@ -122,15 +124,19 @@ class FakeRenderer:
                 status=500,
                 text=SOAP_FAULT.format(code=701, description="Transition not available"),
             )
-        if action == "SetAVTransportURI" and any(
-            f"<CurrentURI>{prefix}" in body for prefix in self.unreachable
+        for prefixes, code, description in (
+            (self.unreachable, 716, "Resource not found"),
+            (self.redirects, 714, "Illegal MIME-type"),
         ):
-            return AiohttpClientMockResponse(
-                method,
-                url,
-                status=500,
-                text=SOAP_FAULT.format(code=716, description="Resource not found"),
-            )
+            if action == "SetAVTransportURI" and any(
+                f"<CurrentURI>{prefix}" in body for prefix in prefixes
+            ):
+                return AiohttpClientMockResponse(
+                    method,
+                    url,
+                    status=500,
+                    text=SOAP_FAULT.format(code=code, description=description),
+                )
         args = ""
         if action == "GetTransportInfo":
             state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -631,6 +637,7 @@ async def station(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> N
     hass.config.internal_url = HA_URL
     for url in (STATION, STATION_HTTP):
         aioclient_mock.head(url, headers={"Content-Type": "audio/mpeg"})
+    aioclient_mock.get(STATION, headers={"Content-Type": "audio/mpeg"})
     aioclient_mock.head(
         re.compile(f"^{re.escape(HA_URL)}/api/devialet/stream/"),
         headers={"Content-Type": "audio/mpeg"},
@@ -697,8 +704,50 @@ async def test_refused_http_url_has_no_alternative(
     fake = FakeRenderer(["NO_MEDIA_PRESENT"])
     fake.unreachable = [MEDIA_URL]
     fake.serve(aioclient_mock, LOCATION)
+    aioclient_mock.get(MEDIA_URL, headers={"Content-Type": "audio/mpeg"})
     renderer = make_renderer(hass)
 
     with pytest.raises(DevialetConnectionError, match="716"):
         await renderer.async_play(MEDIA_URL, "Announcement", "audio/mpeg")
     assert fake.uris == [MEDIA_URL]
+
+
+async def test_redirect_is_followed(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    station: None,
+) -> None:
+    """The speaker takes a redirect itself for the stream and refuses it."""
+    short = "https://short.invalid/p3"
+    aioclient_mock.head(short, headers={"Content-Type": "audio/mpeg"})
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.unreachable = ["https://"]
+    fake.redirects = ["http://short.invalid/"]
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with patch(
+        "custom_components.devialet.stream._async_follow_redirects",
+        return_value=STATION,
+    ):
+        await renderer.async_play(short, "P3 Musikk", "audio/mpeg")
+
+    assert fake.uris == [short, STATION_HTTP]
+    assert fake.actions[-1] == "Play"
+
+
+async def test_other_upnp_errors_have_no_alternative(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    discovered: SsdpCache,
+    station: None,
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.fault = "SetAVTransportURI"
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with pytest.raises(DevialetConnectionError, match="701"):
+        await renderer.async_play(STATION, "P3", "audio/mpeg")
+    assert fake.actions.count("SetAVTransportURI") == 1
