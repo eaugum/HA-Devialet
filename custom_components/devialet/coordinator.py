@@ -31,6 +31,7 @@ from .const import (
     source_name,
 )
 from .devialet_api import DevialetAPI, DevialetApiError, DevialetConnectionError
+from .volume import VolumeManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,6 +135,7 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.system_info: dict[str, Any] = {}
         self.push_connected = False
         self._scan_interval = timedelta(seconds=scan_interval)
+        self.volume = VolumeManager(self)
 
     async def async_fetch_static_info(self) -> None:
         """Fetch device and system info. Raises DevialetError on failure."""

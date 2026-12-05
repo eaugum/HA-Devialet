@@ -24,7 +24,9 @@ from .const import (
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
 
-PARALLEL_UPDATES = 1
+# fade_volume waits until the fade is done, and other volume actions must be
+# able to stop it, so actions on the player can't wait for each other.
+PARALLEL_UPDATES = 0
 
 # Always offered. STOP (which pauses) stays even when the source can't pause,
 # so automations that stop every player don't fail on this one.
@@ -239,17 +241,22 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     @devialet_command
     async def async_volume_up(self) -> None:
         """Step the volume up."""
-        await self.coordinator.api.volume_up()
+        await self.coordinator.volume.async_step(up=True)
 
     @devialet_command
     async def async_volume_down(self) -> None:
         """Step the volume down."""
-        await self.coordinator.api.volume_down()
+        await self.coordinator.volume.async_step(up=False)
 
     @devialet_command
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume, 0..1."""
-        await self.coordinator.api.set_volume(round(volume * 100))
+        """Set the volume, 0..1. Above the cap, it's set to the cap."""
+        await self.coordinator.volume.async_set(round(volume * 100))
+
+    @devialet_command
+    async def async_fade_volume(self, volume_level: float, duration: float) -> None:
+        """Action: fade the volume, 0..1, over duration seconds."""
+        await self.coordinator.volume.async_fade(round(volume_level * 100), duration)
 
     @devialet_command
     async def async_mute_volume(self, mute: bool) -> None:

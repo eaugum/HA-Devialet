@@ -23,12 +23,14 @@ SERVICE_SET_EQ_PRESET = "set_eq_preset"
 SERVICE_SET_CUSTOM_EQ = "set_custom_eq"
 SERVICE_POWER_OFF_SYSTEM = "power_off_system"
 SERVICE_REBOOT_SYSTEM = "reboot_system"
+SERVICE_FADE_VOLUME = "fade_volume"
 
 # Service attributes
 ATTR_NIGHT_MODE = "night_mode"
 ATTR_EQ_PRESET = "preset"
 ATTR_EQ_LOW = "low"
 ATTR_EQ_HIGH = "high"
+ATTR_DURATION = "duration"
 
 # Feature names reported in systems/current availableFeatures
 FEATURE_NIGHT_MODE = "nightMode"

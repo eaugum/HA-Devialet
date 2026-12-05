@@ -11,6 +11,9 @@
       },
       "eq_high": {
         "default": "mdi:tune-vertical"
+      },
+      "max_volume": {
+        "default": "mdi:volume-vibrate"
       }
     },
     "select": {
@@ -71,6 +74,9 @@
     },
     "reboot_system": {
       "service": "mdi:restart"
+    },
+    "fade_volume": {
+      "service": "mdi:volume-medium"
     }
   }
 }
