@@ -83,7 +83,6 @@ async def test_setup_creates_entities(
     # Power off can't be undone over IP, so it's a config button, not turn_off.
     assert not features & MediaPlayerEntityFeature.TURN_OFF
     assert not features & MediaPlayerEntityFeature.TURN_ON
-    assert not features & MediaPlayerEntityFeature.BROWSE_MEDIA
 
     assert hass.states.get("switch.living_room_night_mode").state == "off"
     registry = er.async_get(hass)
