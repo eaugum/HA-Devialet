@@ -65,3 +65,17 @@ async def test_stream_details_unknown_without_stream(
     await _setup_enabled(hass, aioclient_mock, config_entry, device_state)
     for entity_id in DETAILS.values():
         assert hass.states.get(entity_id).state == "unknown"
+
+
+async def test_track_sensors(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    registry = er.async_get(hass)
+    for name in ("artist", "track", "album"):
+        registry.async_update_entity(f"sensor.living_room_{name}", disabled_by=None)
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.living_room_artist").state == "Artist"
+    assert hass.states.get("sensor.living_room_track").state == "Song"
+    assert hass.states.get("sensor.living_room_album").state == "Album"

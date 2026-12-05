@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ipaddress import ip_address
+from unittest.mock import patch
 
 import aiohttp
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -191,3 +192,51 @@ async def test_zeroconf_ignores_ipv6(hass: HomeAssistant, aioclient_mock) -> Non
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ipv4"
     assert aioclient_mock.call_count == 0
+
+
+async def test_user_flow_unexpected_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with patch(
+        "custom_components.devialet.config_flow._async_probe", side_effect=RuntimeError
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": HOST}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}
+
+
+async def test_reconfigure_cannot_connect_shows_form_again(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(f"{BASE}{API_DEVICES_CURRENT}", exc=aiohttp.ClientError())
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"host": HOST}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+async def test_reconfigure_updates_host(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, config_entry, device_state
+) -> None:
+    config_entry.add_to_hass(hass)
+    mock_device(aioclient_mock, device_state)
+    new_host = "192.168.1.60"
+    for endpoint, body in device_state.items():
+        aioclient_mock.get(f"http://{new_host}{endpoint}", json=body)
+    result = await config_entry.start_reconfigure_flow(hass)
+    with patch("custom_components.devialet.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": f" {new_host} "}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {"host": new_host}
