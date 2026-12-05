@@ -78,7 +78,7 @@ data:
 
 ## Requirements
 
-- Home Assistant 2024.11 or newer
+- Home Assistant 2025.10 or newer
 - A Devialet speaker on the same network, with IP Control
 
 ## Limitations

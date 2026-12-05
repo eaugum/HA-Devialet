@@ -4,8 +4,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.media_player import (
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
@@ -14,23 +12,12 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
-    ATTR_EQ_HIGH,
-    ATTR_EQ_LOW,
-    ATTR_EQ_PRESET,
-    ATTR_NIGHT_MODE,
     EQ_PRESET_CUSTOM,
     EQ_PRESET_FLAT,
     EQ_PRESET_VOICE,
-    EQ_PRESETS,
-    SERVICE_POWER_OFF_SYSTEM,
-    SERVICE_REBOOT_SYSTEM,
-    SERVICE_SET_CUSTOM_EQ,
-    SERVICE_SET_EQ_PRESET,
-    SERVICE_SET_NIGHT_MODE,
 )
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
@@ -79,42 +66,14 @@ SOUND_MODE_TO_PRESET = {name: preset for preset, name in SOUND_MODES.items()}
 # Inputs whose "playing" only means a signal is connected, not that it's audible
 LIVE_INPUTS = {"optical"}
 
-EQ_GAIN = vol.All(vol.Coerce(float), vol.Range(min=-12.0, max=12.0))
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: DevialetConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the media player and its entity services."""
+    """Set up the media player."""
     async_add_entities([DevialetMediaPlayer(entry.runtime_data)])
-
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_SET_NIGHT_MODE,
-        {vol.Required(ATTR_NIGHT_MODE): cv.boolean},
-        "async_set_night_mode",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_EQ_PRESET,
-        {vol.Required(ATTR_EQ_PRESET): vol.In(EQ_PRESETS)},
-        "async_set_eq_preset",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_CUSTOM_EQ,
-        {
-            vol.Optional(ATTR_EQ_LOW, default=0.0): EQ_GAIN,
-            vol.Optional(ATTR_EQ_HIGH, default=0.0): EQ_GAIN,
-        },
-        "async_set_custom_eq",
-    )
-    platform.async_register_entity_service(
-        SERVICE_POWER_OFF_SYSTEM, None, "async_power_off"
-    )
-    platform.async_register_entity_service(
-        SERVICE_REBOOT_SYSTEM, None, "async_reboot"
-    )
 
 
 class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):

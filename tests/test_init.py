@@ -29,6 +29,7 @@ from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .conftest import BASE, mock_device, wait_for_poll
@@ -263,3 +264,16 @@ async def test_button_names_are_english_in_other_languages(
     await _setup(hass, aioclient_mock, config_entry, device_state)
     state = hass.states.get("button.living_room_reboot")
     assert state.attributes["friendly_name"] == "Living Room Reboot"
+
+
+async def test_actions_exist_without_entries(hass: HomeAssistant) -> None:
+    """The actions are registered when the integration loads, not per entry."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    for name in (
+        "set_night_mode",
+        "set_eq_preset",
+        "set_custom_eq",
+        "power_off_system",
+        "reboot_system",
+    ):
+        assert hass.services.has_service(DOMAIN, name)
