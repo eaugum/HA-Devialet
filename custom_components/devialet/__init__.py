@@ -107,7 +107,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DevialetConfigEntry) -> 
     try:
         await coordinator.async_fetch_static_info()
     except DevialetError as err:
-        raise ConfigEntryNotReady(f"Cannot reach {api.host}: {err}") from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": api.host, "error": str(err)},
+        ) from err
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator

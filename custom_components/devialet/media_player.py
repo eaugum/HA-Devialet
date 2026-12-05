@@ -11,10 +11,11 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    DOMAIN,
     EQ_PRESET_CUSTOM,
     EQ_PRESET_FLAT,
     EQ_PRESET_VOICE,
@@ -290,7 +291,11 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select an EQ preset."""
         if (preset := SOUND_MODE_TO_PRESET.get(sound_mode)) is None:
-            raise HomeAssistantError(f"Unknown sound mode: {sound_mode}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_sound_mode",
+                translation_placeholders={"sound_mode": sound_mode},
+            )
         await self.coordinator.api.set_eq_preset(preset)
 
     @devialet_command
@@ -302,7 +307,10 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_set_night_mode(self, night_mode: bool) -> None:
         """Service: turn night mode on or off."""
         if not self.coordinator.night_mode_supported:
-            raise HomeAssistantError("This device does not support night mode")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="night_mode_unsupported",
+            )
         await self.coordinator.api.set_night_mode(night_mode)
 
     @devialet_command
@@ -319,8 +327,11 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_reboot(self) -> None:
         """Service: restart the device."""
         if not self.coordinator.reboot_supported:
-            raise HomeAssistantError(
-                "Restart requires DOS 2.16 or newer "
-                f"(this device runs {self.coordinator.firmware_version})"
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="reboot_unsupported",
+                translation_placeholders={
+                    "version": str(self.coordinator.firmware_version)
+                },
             )
         await self.coordinator.api.reboot_device()

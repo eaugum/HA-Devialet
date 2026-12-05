@@ -27,7 +27,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -111,10 +111,11 @@ async def test_old_firmware_has_no_restart(
     assert hass.states.get("button.living_room_power_off") is not None
     assert hass.states.get(PLAYER).attributes["reboot_supported"] is False
 
-    with pytest.raises(HomeAssistantError, match="2.16"):
+    with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
             DOMAIN, "reboot_system", {"entity_id": PLAYER}, blocking=True
         )
+    assert exc.value.translation_key == "reboot_unsupported"
     assert _posts(aioclient_mock) == []
 
 
@@ -215,11 +216,12 @@ async def test_command_error_is_reported(
 ) -> None:
     await _setup(hass, aioclient_mock, config_entry, device_state)
     aioclient_mock.post(f"{BASE}{API_VOLUME}", json={"error": {"code": "Busy"}})
-    with pytest.raises(HomeAssistantError, match="Busy"):
+    with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             "media_player", "volume_set",
             {"entity_id": PLAYER, "volume_level": 0.5}, blocking=True,
         )
+    assert exc.value.translation_key == "command_failed"
 
 
 async def test_services_only_hit_targeted_device(
