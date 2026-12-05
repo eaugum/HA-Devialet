@@ -194,6 +194,9 @@
     },
     "volume_unknown": {
       "message": "The speaker hasn't reported its volume yet"
+    },
+    "renderer_not_found": {
+      "message": "Couldn't find the speaker's UPnP renderer. Check that UPnP is on in the Devialet app."
     }
   }
 }

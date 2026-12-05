@@ -63,6 +63,16 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load the integration from custom_components."""
 
 
+@pytest.fixture(autouse=True)
+def ssdp_network() -> Iterator[None]:
+    """Keep the ssdp integration, a dependency, off the network."""
+    with (
+        patch("homeassistant.components.ssdp.Scanner", autospec=True),
+        patch("homeassistant.components.ssdp.Server", autospec=True),
+    ):
+        yield
+
+
 @pytest.fixture
 def device_state() -> dict[str, Any]:
     """Responses served by the fake device, keyed by endpoint."""

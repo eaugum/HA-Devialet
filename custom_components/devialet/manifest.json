@@ -2,17 +2,26 @@
   "domain": "devialet",
   "name": "Devialet",
   "after_dependencies": [
+    "media_source",
     "zeroconf"
   ],
   "codeowners": [
     "@eaugum"
   ],
   "config_flow": true,
+  "dependencies": [
+    "ssdp"
+  ],
   "documentation": "https://github.com/eaugum/HA-Devialet",
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/eaugum/HA-Devialet/issues",
-  "requirements": [],
+  "loggers": [
+    "async_upnp_client"
+  ],
+  "requirements": [
+    "async-upnp-client>=0.45.0"
+  ],
   "version": "1.14.0",
   "zeroconf": [
     "_devialet-http._tcp.local."
