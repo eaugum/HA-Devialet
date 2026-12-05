@@ -4,33 +4,22 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_platform
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
-    ATTR_EQ_HIGH,
-    ATTR_EQ_LOW,
-    ATTR_EQ_PRESET,
-    ATTR_NIGHT_MODE,
+    DOMAIN,
     EQ_PRESET_CUSTOM,
     EQ_PRESET_FLAT,
     EQ_PRESET_VOICE,
-    EQ_PRESETS,
-    SERVICE_POWER_OFF_SYSTEM,
-    SERVICE_REBOOT_SYSTEM,
-    SERVICE_SET_CUSTOM_EQ,
-    SERVICE_SET_EQ_PRESET,
-    SERVICE_SET_NIGHT_MODE,
 )
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
@@ -79,48 +68,21 @@ SOUND_MODE_TO_PRESET = {name: preset for preset, name in SOUND_MODES.items()}
 # Inputs whose "playing" only means a signal is connected, not that it's audible
 LIVE_INPUTS = {"optical"}
 
-EQ_GAIN = vol.All(vol.Coerce(float), vol.Range(min=-12.0, max=12.0))
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: DevialetConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the media player and its entity services."""
+    """Set up the media player."""
     async_add_entities([DevialetMediaPlayer(entry.runtime_data)])
-
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_SET_NIGHT_MODE,
-        {vol.Required(ATTR_NIGHT_MODE): cv.boolean},
-        "async_set_night_mode",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_EQ_PRESET,
-        {vol.Required(ATTR_EQ_PRESET): vol.In(EQ_PRESETS)},
-        "async_set_eq_preset",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_CUSTOM_EQ,
-        {
-            vol.Optional(ATTR_EQ_LOW, default=0.0): EQ_GAIN,
-            vol.Optional(ATTR_EQ_HIGH, default=0.0): EQ_GAIN,
-        },
-        "async_set_custom_eq",
-    )
-    platform.async_register_entity_service(
-        SERVICE_POWER_OFF_SYSTEM, None, "async_power_off"
-    )
-    platform.async_register_entity_service(
-        SERVICE_REBOOT_SYSTEM, None, "async_reboot"
-    )
 
 
 class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     """A Devialet speaker."""
 
     _attr_name = None
+    _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_sound_mode_list = list(SOUND_MODES.values())
 
     def __init__(self, coordinator: DevialetCoordinator) -> None:
@@ -331,7 +293,11 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select an EQ preset."""
         if (preset := SOUND_MODE_TO_PRESET.get(sound_mode)) is None:
-            raise HomeAssistantError(f"Unknown sound mode: {sound_mode}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_sound_mode",
+                translation_placeholders={"sound_mode": sound_mode},
+            )
         await self.coordinator.api.set_eq_preset(preset)
 
     @devialet_command
@@ -343,7 +309,10 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_set_night_mode(self, night_mode: bool) -> None:
         """Service: turn night mode on or off."""
         if not self.coordinator.night_mode_supported:
-            raise HomeAssistantError("This device does not support night mode")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="night_mode_unsupported",
+            )
         await self.coordinator.api.set_night_mode(night_mode)
 
     @devialet_command
@@ -360,8 +329,11 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_reboot(self) -> None:
         """Service: restart the device."""
         if not self.coordinator.reboot_supported:
-            raise HomeAssistantError(
-                "Restart requires DOS 2.16 or newer "
-                f"(this device runs {self.coordinator.firmware_version})"
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="reboot_unsupported",
+                translation_placeholders={
+                    "version": self.coordinator.firmware_version or "unknown"
+                },
             )
         await self.coordinator.api.reboot_device()

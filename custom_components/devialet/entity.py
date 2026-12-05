@@ -51,7 +51,12 @@ def devialet_command[E: DevialetEntity, **P](
             await func(self, *args, **kwargs)
         except DevialetError as err:
             raise HomeAssistantError(
-                f"Devialet command {func.__name__} failed: {err}"
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={
+                    "command": func.__name__.removeprefix("async_"),
+                    "error": str(err),
+                },
             ) from err
         # With push, the device reports the change once it's done. A GET now
         # could return the old value and briefly undo the change in HA.

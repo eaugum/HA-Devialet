@@ -215,3 +215,19 @@ async def test_unload_stops_listening(
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await _settle()
     assert push.cancelled
+
+
+async def test_system_info_notification_is_stored_and_unknown_endpoint_ignored(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    coordinator = config_entry.runtime_data
+
+    push.send(API_SYSTEMS_CURRENT, {"systemName": "Den", "availableFeatures": []})
+    push.send("/ipcontrol/v1/something/else", {"x": 1})
+    await _settle()
+    await hass.async_block_till_done()
+
+    assert coordinator.system_info["systemName"] == "Den"
+    assert hass.states.get(PLAYER).state == "playing"

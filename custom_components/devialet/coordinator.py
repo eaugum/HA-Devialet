@@ -10,7 +10,7 @@ from awesomeversion import AwesomeVersion, AwesomeVersionException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -211,15 +211,30 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return_exceptions=True,
             )
         except DevialetConnectionError as err:
-            raise UpdateFailed(f"Cannot reach {self.api.host}: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"host": self.api.host, "error": str(err)},
+            ) from err
         except DevialetApiError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
         data: dict[str, Any] = {}
         keys = ("playback", "volume", "sources", "night_mode", "equalizer", "position")
         for key, result in zip(keys, results, strict=True):
             if isinstance(result, DevialetConnectionError):
-                raise UpdateFailed(f"Cannot reach {self.api.host}: {result}") from result
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_connect",
+                    translation_placeholders={
+                        "host": self.api.host,
+                        "error": str(result),
+                    },
+                ) from result
             if isinstance(result, DevialetApiError):
                 # The device is up but has nothing to report here, e.g. no
                 # current source when idle.
@@ -255,7 +270,11 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_select_source(self, name: str) -> None:
         """Switch to and play the source with this name."""
         if (source_id := self.sources.get(name)) is None:
-            raise HomeAssistantError(f"Unknown source: {name}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_source",
+                translation_placeholders={"source": name},
+            )
         await self.api.play_source(source_id)
 
     @property

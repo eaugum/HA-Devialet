@@ -1,12 +1,32 @@
 """The Devialet IP Control integration."""
 from __future__ import annotations
 
+import voluptuous as vol
+
+from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service import async_register_platform_entity_service
+from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+from .const import (
+    ATTR_EQ_HIGH,
+    ATTR_EQ_LOW,
+    ATTR_EQ_PRESET,
+    ATTR_NIGHT_MODE,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    EQ_PRESETS,
+    SERVICE_POWER_OFF_SYSTEM,
+    SERVICE_REBOOT_SYSTEM,
+    SERVICE_SET_CUSTOM_EQ,
+    SERVICE_SET_EQ_PRESET,
+    SERVICE_SET_NIGHT_MODE,
+)
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .devialet_api import DevialetAPI, DevialetError
 
@@ -18,6 +38,58 @@ PLATFORMS = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+EQ_GAIN = vol.All(vol.Coerce(float), vol.Range(min=-12.0, max=12.0))
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions, so they exist even before an entry is loaded."""
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_SET_NIGHT_MODE,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={vol.Required(ATTR_NIGHT_MODE): cv.boolean},
+        func="async_set_night_mode",
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_SET_EQ_PRESET,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={vol.Required(ATTR_EQ_PRESET): vol.In(EQ_PRESETS)},
+        func="async_set_eq_preset",
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_SET_CUSTOM_EQ,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={
+            vol.Optional(ATTR_EQ_LOW, default=0.0): EQ_GAIN,
+            vol.Optional(ATTR_EQ_HIGH, default=0.0): EQ_GAIN,
+        },
+        func="async_set_custom_eq",
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_POWER_OFF_SYSTEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema=None,
+        func="async_power_off",
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_REBOOT_SYSTEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema=None,
+        func="async_reboot",
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DevialetConfigEntry) -> bool:
@@ -35,7 +107,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DevialetConfigEntry) -> 
     try:
         await coordinator.async_fetch_static_info()
     except DevialetError as err:
-        raise ConfigEntryNotReady(f"Cannot reach {api.host}: {err}") from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"host": api.host, "error": str(err)},
+        ) from err
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator

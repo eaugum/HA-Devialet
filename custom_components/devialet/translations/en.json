@@ -152,5 +152,28 @@
       "name": "Reboot system",
       "description": "Reboots the Devialet device. Requires DOS 2.16 or newer."
     }
+  },
+  "exceptions": {
+    "unknown_source": {
+      "message": "Unknown source: {source}"
+    },
+    "unknown_sound_mode": {
+      "message": "Unknown sound mode: {sound_mode}"
+    },
+    "night_mode_unsupported": {
+      "message": "This speaker doesn't support night mode"
+    },
+    "reboot_unsupported": {
+      "message": "Reboot requires DOS 2.16 or newer (this speaker runs {version})"
+    },
+    "command_failed": {
+      "message": "The speaker didn't accept {command}: {error}"
+    },
+    "cannot_connect": {
+      "message": "Can't reach the speaker at {host}: {error}"
+    },
+    "update_failed": {
+      "message": "The speaker sent an unexpected answer: {error}"
+    }
   }
 }

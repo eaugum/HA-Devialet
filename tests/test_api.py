@@ -9,7 +9,12 @@ import aiohttp
 import pytest
 
 from custom_components.devialet.const import API_VOLUME
-from custom_components.devialet.devialet_api import DevialetAPI, DevialetConnectionError
+from custom_components.devialet.devialet_api import (
+    DevialetAPI,
+    DevialetApiError,
+    DevialetConnectionError,
+)
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 HOST = "192.168.1.50"
 
@@ -138,3 +143,15 @@ async def test_warns_about_failed_subscriptions(caplog: pytest.LogCaptureFixture
 async def test_connect_errors_become_connection_errors(exc: Exception) -> None:
     received, connected = await _listen(FakeSession(exc=exc))
     assert (received, connected) == ([], 0)
+
+
+async def test_http_error_without_error_body(hass, aioclient_mock) -> None:
+    aioclient_mock.get(f"http://{HOST}{API_VOLUME}", status=500, json={})
+    session = async_get_clientsession(hass)
+    with pytest.raises(DevialetApiError, match="HTTP 500"):
+        await DevialetAPI(HOST, session).get(API_VOLUME)
+
+
+async def test_unknown_eq_preset_is_rejected(hass) -> None:
+    with pytest.raises(ValueError, match="Invalid EQ preset"):
+        await DevialetAPI(HOST, async_get_clientsession(hass)).set_eq_preset("nope")
