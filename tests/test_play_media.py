@@ -61,7 +61,7 @@ async def test_play_media_source(
     ):
         await _play(hass, "media-source://media_source/local/a.mp3")
     assert renderer.plays == [
-        ("http://ha.invalid:8123/media/local/a.mp3", "Home Assistant", "audio/mpeg")
+        ("http://ha.invalid:8123/media/local/a.mp3", "a", "audio/mpeg")
     ]
 
 

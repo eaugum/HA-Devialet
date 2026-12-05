@@ -12,7 +12,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Equalizer: preset select (Flat, Voice, Custom) and sliders for the custom low and high gain; the presets are also the media player's sound modes
 - Max volume: a cap on the volume, from Home Assistant or from elsewhere
 - Fade volume action, to fade to a level over a set time
-- Play URLs and media from the media browser (radio streams, files) over the speaker's UPnP renderer
+- Play URLs and media from the media browser (radio streams, files) over the speaker's UPnP renderer, showing the title, artist, album and cover from the file's tags (or from `extra.metadata` in `media_player.play_media`)
 - Announcements and text-to-speech: the speaker plays the message, then goes back to Optical if that was playing
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)

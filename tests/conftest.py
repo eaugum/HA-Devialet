@@ -155,22 +155,31 @@ def push() -> Iterator[FakePush]:
 class FakeRenderer:
     """Stands in for the speaker's UPnP renderer.
 
-    `plays` records (url, title, mime_type). `async_wait_finished` blocks until
+    `plays` records (url, title, mime_type), `didls` the DIDL properties
+    sent with each. `async_wait_finished` blocks until
     `finish()`. Set `play_error` or `wait_error` to make those calls raise.
     """
 
     def __init__(self) -> None:
         self.plays: list[tuple[str, str, str | None]] = []
+        self.didls: list[dict[str, str] | None] = []
         self.stops = 0
         self.play_error: Exception | None = None
         self.wait_error: Exception | None = None
         self._finished = asyncio.Event()
 
-    async def async_play(self, url: str, title: str, mime_type: str | None) -> None:
+    async def async_play(
+        self,
+        url: str,
+        title: str,
+        mime_type: str | None,
+        didl: dict[str, str] | None = None,
+    ) -> None:
         if self.play_error:
             raise self.play_error
         self._finished.clear()
         self.plays.append((url, title, mime_type))
+        self.didls.append(didl)
 
     async def async_wait_finished(self, timeout: float) -> None:
         if self.wait_error:

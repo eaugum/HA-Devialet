@@ -34,6 +34,7 @@ from .const import (
 )
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .devialet_api import DevialetAPI, DevialetError
+from .track_info import DevialetCoverView
 
 PLATFORMS = [
     Platform.BUTTON,
@@ -51,6 +52,7 @@ EQ_GAIN = vol.All(vol.Coerce(float), vol.Range(min=-12.0, max=12.0))
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions, so they exist even before an entry is loaded."""
+    hass.http.register_view(DevialetCoverView())
     async_register_platform_entity_service(
         hass,
         DOMAIN,

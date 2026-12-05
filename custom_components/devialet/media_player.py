@@ -29,6 +29,7 @@ from .const import (
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
 from .renderer import RendererNotFound
+from .track_info import async_get_track_info
 
 # fade_volume waits until the fade is done, and other volume actions must be
 # able to stop it, so actions on the player can't wait for each other.
@@ -256,20 +257,25 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         An announcement plays and then puts back what was playing.
         """
         mime_type = media_type if "/" in media_type else None
+        media_path = None
         if media_source.is_media_source_id(media_id):
             sourced = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
             )
-            media_id = sourced.url
+            media_id = media_path = sourced.url
             mime_type = sourced.mime_type
         url = async_process_play_media_url(self.hass, media_id)
         extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
-        title = extra.get("title") or "Home Assistant"
+        track = await async_get_track_info(self.hass, media_path, extra)
         try:
             if kwargs.get(ATTR_MEDIA_ANNOUNCE):
-                await self.coordinator.announcer.async_announce(url, title, mime_type)
+                await self.coordinator.announcer.async_announce(
+                    url, track.title, mime_type
+                )
             else:
-                await self.coordinator.renderer.async_play(url, title, mime_type)
+                await self.coordinator.renderer.async_play(
+                    url, track.title, mime_type, track.didl()
+                )
         except RendererNotFound as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="renderer_not_found"
