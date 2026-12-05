@@ -41,6 +41,7 @@ async def test_diagnostics(
 
     assert diagnostics["entry"] == {"data": {"host": HOST}, "options": {}}
     assert diagnostics["push_connected"] is False
+    assert diagnostics["volume_cap"] == 100
     assert diagnostics["last_update_success"] is True
     device = diagnostics["device_info"]
     assert device["deviceName"] == "Living Room"

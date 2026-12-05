@@ -59,6 +59,9 @@
       },
       "eq_high": {
         "name": "EQ high"
+      },
+      "max_volume": {
+        "name": "Max volume"
       }
     },
     "select": {

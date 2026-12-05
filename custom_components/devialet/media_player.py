@@ -239,17 +239,17 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     @devialet_command
     async def async_volume_up(self) -> None:
         """Step the volume up."""
-        await self.coordinator.api.volume_up()
+        await self.coordinator.volume.async_step(up=True)
 
     @devialet_command
     async def async_volume_down(self) -> None:
         """Step the volume down."""
-        await self.coordinator.api.volume_down()
+        await self.coordinator.volume.async_step(up=False)
 
     @devialet_command
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume, 0..1."""
-        await self.coordinator.api.set_volume(round(volume * 100))
+        """Set the volume, 0..1. Above the cap, it's set to the cap."""
+        await self.coordinator.volume.async_set(round(volume * 100))
 
     @devialet_command
     async def async_mute_volume(self, mute: bool) -> None:
