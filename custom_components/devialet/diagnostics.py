@@ -23,6 +23,7 @@ async def async_get_config_entry_diagnostics(
             "entry": {"data": dict(entry.data), "options": dict(entry.options)},
             "push_connected": coordinator.push_connected,
             "volume_cap": coordinator.volume.cap,
+            "renderer_location": coordinator.renderer.location,
             "last_update_success": coordinator.last_update_success,
             "device_info": coordinator.device_info,
             "system_info": coordinator.system_info,

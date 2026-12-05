@@ -23,6 +23,7 @@ from custom_components.devialet.const import (
     DOMAIN,
 )
 from custom_components.devialet.devialet_api import DevialetAPI, DevialetConnectionError
+from custom_components.devialet.renderer import DevialetRenderer
 from homeassistant.core import HomeAssistant
 
 HOST = "192.168.1.50"
@@ -61,6 +62,16 @@ SOURCES = {
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def ssdp_network() -> Iterator[None]:
+    """Keep the ssdp integration, a dependency, off the network."""
+    with (
+        patch("homeassistant.components.ssdp.Scanner", autospec=True),
+        patch("homeassistant.components.ssdp.Server", autospec=True),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -137,6 +148,56 @@ def push() -> Iterator[FakePush]:
     fake = FakePush()
     with patch.object(
         DevialetAPI, "listen_notifications", new=lambda _api, *args: fake.listen(*args)
+    ):
+        yield fake
+
+
+class FakeRenderer:
+    """Stands in for the speaker's UPnP renderer.
+
+    `plays` records (url, title, mime_type). `async_wait_finished` blocks until
+    `finish()`. Set `play_error` or `wait_error` to make those calls raise.
+    """
+
+    def __init__(self) -> None:
+        self.plays: list[tuple[str, str, str | None]] = []
+        self.stops = 0
+        self.play_error: Exception | None = None
+        self.wait_error: Exception | None = None
+        self._finished = asyncio.Event()
+
+    async def async_play(self, url: str, title: str, mime_type: str | None) -> None:
+        if self.play_error:
+            raise self.play_error
+        self._finished.clear()
+        self.plays.append((url, title, mime_type))
+
+    async def async_wait_finished(self, timeout: float) -> None:
+        if self.wait_error:
+            raise self.wait_error
+        await self._finished.wait()
+
+    async def async_stop(self) -> None:
+        self.stops += 1
+
+    def finish(self) -> None:
+        self._finished.set()
+
+
+@pytest.fixture
+def renderer() -> Iterator[FakeRenderer]:
+    """Replace the UPnP renderer client."""
+    fake = FakeRenderer()
+    with (
+        patch.object(
+            DevialetRenderer, "async_play", new=lambda _r, *a: fake.async_play(*a)
+        ),
+        patch.object(
+            DevialetRenderer,
+            "async_wait_finished",
+            new=lambda _r, *a: fake.async_wait_finished(*a),
+        ),
+        patch.object(DevialetRenderer, "async_stop", new=lambda _r: fake.async_stop()),
     ):
         yield fake
 

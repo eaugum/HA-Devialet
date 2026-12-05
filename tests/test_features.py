@@ -8,7 +8,17 @@ from homeassistant.core import HomeAssistant
 from .conftest import BASE, PLAYBACK
 from .test_init import PLAYER, _posts, _setup
 
-ALWAYS = F.VOLUME_STEP | F.VOLUME_SET | F.VOLUME_MUTE | F.STOP | F.SELECT_SOURCE | F.SELECT_SOUND_MODE
+ALWAYS = (
+    F.VOLUME_STEP
+    | F.VOLUME_SET
+    | F.VOLUME_MUTE
+    | F.STOP
+    | F.SELECT_SOURCE
+    | F.SELECT_SOUND_MODE
+    | F.PLAY_MEDIA
+    | F.MEDIA_ANNOUNCE
+    | F.BROWSE_MEDIA
+)
 PLAYBACK_CONTROLS = F.PLAY | F.PAUSE | F.NEXT_TRACK | F.PREVIOUS_TRACK | F.SEEK
 
 

@@ -12,6 +12,8 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Equalizer: preset select (Flat, Voice, Custom) and sliders for the custom low and high gain; the presets are also the media player's sound modes
 - Max volume: a cap on the volume, from Home Assistant or from elsewhere
 - Fade volume action, to fade to a level over a set time
+- Play URLs and media from the media browser (radio streams, files) over the speaker's UPnP renderer
+- Announcements and text-to-speech: the speaker plays the message, then goes back to Optical if that was playing
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
 - Sensors for playback state and stream info (codec and lossless)
@@ -38,6 +40,8 @@ Speakers on your network are discovered automatically and show up under **Settin
 2. Enter the speaker's IP address.
 
 If a speaker gets a new IP address, the integration picks it up when the speaker announces itself on the network. You can also change it yourself: open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. See [How data is updated](#how-data-is-updated).
+
+**Configure** also has **Announcement volume** (0–100, default 0). Announcements play at this volume, up to the max volume. At 0 they play at the volume the speaker was at.
 
 ## Supported devices
 
@@ -109,6 +113,17 @@ automation:
           source: Optical
 ```
 
+Say something with text-to-speech. Whatever was playing on Optical comes back afterwards:
+
+```yaml
+action: tts.speak
+target:
+  entity_id: tts.google_translate_en_com
+data:
+  media_player_entity_id: media_player.living_room
+  message: The washing machine is done
+```
+
 Turn on night mode at 22:00:
 
 ```yaml
@@ -134,6 +149,9 @@ automation:
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
 - The playback buttons follow what the current source supports. On Optical, for example, only play and stop are offered, with no pause, next, previous or seek. Volume, mute, source, sound mode and stop are always available.
 - On Optical the player shows **On**, not **Playing**. A TV keeps sending silence over optical when it is paused, and the speaker reports that as playing, so it can't tell whether there is sound. Use the TV's own entity to know whether something is playing.
+- After an announcement, only Optical is resumed. AirPlay, Spotify and Bluetooth aren't: start them again from the phone or app.
+- Announcements and playing URLs use the speaker's UPnP renderer, which Home Assistant finds over SSDP. Home Assistant and the speaker must be on the same subnet, and UPnP must be on in the Devialet app.
+- The first fraction of a second of an announcement can play at the UPnP source's previous volume. The speaker keeps a volume per source, so the announcement volume can only be set once the speaker has switched to UPnP.
 - When the volume is turned up from elsewhere or by a volume step, it can be above the max volume until the speaker reports it: about instantly with push, or up to the polling interval while push is down.
 
 ## Troubleshooting

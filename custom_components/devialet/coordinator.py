@@ -14,6 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .announce import Announcer
 from .const import (
     API_CURRENT_SOURCE,
     API_DEVICES_CURRENT,
@@ -31,6 +32,7 @@ from .const import (
     source_name,
 )
 from .devialet_api import DevialetAPI, DevialetApiError, DevialetConnectionError
+from .renderer import DevialetRenderer
 from .volume import VolumeManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,6 +138,10 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.push_connected = False
         self._scan_interval = timedelta(seconds=scan_interval)
         self.volume = VolumeManager(self)
+        self.renderer = DevialetRenderer(
+            hass, api.host, lambda: self.device_info.get("serial")
+        )
+        self.announcer = Announcer(self)
 
     async def async_fetch_static_info(self) -> None:
         """Fetch device and system info. Raises DevialetError on failure."""
@@ -190,13 +196,22 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.async_set_updated_data({**old, "position": position})
             return
         elif (key := PUSHED_DATA.get(endpoint)) is not None:
-            new = {**(self.data or {}), key: data}
-            new["position"] = _rebase_position(self.data, new)
-            self.async_set_updated_data(new)
+            self._set_section(key, data)
             return
         else:
             return
         self.async_update_listeners()
+
+    @callback
+    def async_set_playback(self, playback: dict[str, Any] | None) -> None:
+        """Store a playback report read outside the poll. None means no source."""
+        self._set_section("playback", playback)
+
+    @callback
+    def _set_section(self, key: str, data: dict[str, Any] | None) -> None:
+        new = {**(self.data or {}), key: data}
+        new["position"] = _rebase_position(self.data, new)
+        self.async_set_updated_data(new)
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the dynamic state."""

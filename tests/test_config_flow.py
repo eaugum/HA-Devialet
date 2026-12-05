@@ -113,10 +113,21 @@ async def test_options_flow(hass: HomeAssistant, config_entry) -> None:
     config_entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scan_interval": 30}
+        result["flow_id"], {"scan_interval": 30, "announce_volume": 35}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {"scan_interval": 30}
+    assert config_entry.options == {"scan_interval": 30, "announce_volume": 35}
+
+
+async def test_options_flow_announce_volume_defaults_to_keep(
+    hass: HomeAssistant, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"scan_interval": 30}
+    )
+    assert config_entry.options == {"scan_interval": 30, "announce_volume": 0}
 
 
 def _zeroconf(host: str = HOST) -> ZeroconfServiceInfo:

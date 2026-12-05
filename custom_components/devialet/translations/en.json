@@ -39,7 +39,8 @@
       "init": {
         "title": "Devialet options",
         "data": {
-          "scan_interval": "Update interval in seconds (5-60)"
+          "scan_interval": "Update interval in seconds (5-60)",
+          "announce_volume": "Announcement volume (0 keeps the current volume)"
         }
       }
     }
@@ -194,6 +195,9 @@
     },
     "volume_unknown": {
       "message": "The speaker hasn't reported its volume yet"
+    },
+    "renderer_not_found": {
+      "message": "Couldn't find the speaker's UPnP renderer. Check that UPnP is on in the Devialet app."
     }
   }
 }

@@ -4,15 +4,20 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_ANNOUNCE,
+    ATTR_MEDIA_EXTRA,
+    BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    async_process_play_media_url,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -23,6 +28,7 @@ from .const import (
 )
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
+from .renderer import RendererNotFound
 
 # fade_volume waits until the fade is done, and other volume actions must be
 # able to stop it, so actions on the player can't wait for each other.
@@ -37,6 +43,9 @@ BASE_FEATURES = (
     | MediaPlayerEntityFeature.STOP
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.SELECT_SOUND_MODE
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
 )
 
 # The source's availableOperations, as Home Assistant's own devialet
@@ -237,6 +246,46 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     async def async_select_source(self, source: str) -> None:
         """Select a source."""
         await self.coordinator.async_select_source(source)
+
+    @devialet_command
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, **kwargs: Any
+    ) -> None:
+        """Play a URL or media source item over UPnP.
+
+        An announcement plays and then puts back what was playing.
+        """
+        mime_type = media_type if "/" in media_type else None
+        if media_source.is_media_source_id(media_id):
+            sourced = await media_source.async_resolve_media(
+                self.hass, media_id, self.entity_id
+            )
+            media_id = sourced.url
+            mime_type = sourced.mime_type
+        url = async_process_play_media_url(self.hass, media_id)
+        extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
+        title = extra.get("title") or "Home Assistant"
+        try:
+            if kwargs.get(ATTR_MEDIA_ANNOUNCE):
+                await self.coordinator.announcer.async_announce(url, title, mime_type)
+            else:
+                await self.coordinator.renderer.async_play(url, title, mime_type)
+        except RendererNotFound as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="renderer_not_found"
+            ) from err
+
+    async def async_browse_media(
+        self,
+        media_content_type: MediaType | str | None = None,
+        media_content_id: str | None = None,
+    ) -> BrowseMedia:
+        """Browse audio media sources."""
+        return await media_source.async_browse_media(
+            self.hass,
+            media_content_id,
+            content_filter=lambda item: item.media_content_type.startswith("audio/"),
+        )
 
     @devialet_command
     async def async_volume_up(self) -> None:
