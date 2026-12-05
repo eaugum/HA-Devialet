@@ -10,6 +10,8 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Changes on the speaker show up in Home Assistant right away (push notifications), with polling as a fallback
 - Media player: play, pause, next and previous track, seek, track length and position, volume, mute, source selection and cover art
 - Equalizer: preset select (Flat, Voice, Custom) and sliders for the custom low and high gain; the presets are also the media player's sound modes
+- Max volume: a cap on the volume, from Home Assistant or from elsewhere
+- Fade volume action, to fade to a level over a set time
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
 - Sensors for playback state and stream info (codec and lossless)
@@ -50,7 +52,7 @@ The speaker pushes changes to Home Assistant, so they show up right away. While 
 | Entity | Notes |
 | --- | --- |
 | `media_player.<name>` | Main entity. |
-| `number.<name>_max_volume` | Under Configuration. The highest volume Home Assistant allows (1–100 %, default 100). A higher volume, from Home Assistant or from elsewhere (the Devialet app, Spotify, the remote), is lowered to it. Kept across restarts. |
+| `number.<name>_max_volume` | Under Configuration. The highest volume Home Assistant allows (1–100 %, default 100). A higher volume, from Home Assistant or from elsewhere (the Devialet app, Spotify, the remote), is lowered to it. Kept across restarts. The cap only applies while this entity is enabled; disabling it removes the cap after a restart. |
 | `select.<name>_source` | The source to play, for switching from the device page or a dashboard without opening the player. Unknown while the speaker plays a source that can't be selected, like Bluetooth. |
 | `select.<name>_eq_preset` | Flat, Voice or Custom. Only created if the speaker has an equalizer. |
 | `number.<name>_eq_low`, `_eq_high` | Custom EQ gains in dB. Changing one selects the Custom preset. The range comes from the speaker (±6 dB in steps of 1 on a Phantom I), or ±12 dB in steps of 0.5 if it doesn't report one. |
@@ -132,7 +134,7 @@ automation:
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
 - The playback buttons follow what the current source supports. On Optical, for example, only play and stop are offered, with no pause, next, previous or seek. Volume, mute, source, sound mode and stop are always available.
 - On Optical the player shows **On**, not **Playing**. A TV keeps sending silence over optical when it is paused, and the speaker reports that as playing, so it can't tell whether there is sound. Use the TV's own entity to know whether something is playing.
-- When the volume is turned up from elsewhere, it can be above the max volume for a moment, until the speaker reports it.
+- When the volume is turned up from elsewhere or by a volume step, it can be above the max volume until the speaker reports it: about instantly with push, or up to the polling interval while push is down.
 
 ## Troubleshooting
 

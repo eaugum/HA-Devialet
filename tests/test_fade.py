@@ -93,9 +93,8 @@ async def test_fade_is_limited_to_four_steps_per_second(
     await _setup(hass, aioclient_mock, config_entry, device_state)
     _accept_posts(aioclient_mock)
     await _fade(hass, 0, 1)
-    volumes = _volumes(aioclient_mock)
-    assert len(volumes) == 4
-    assert volumes[-1] == 0
+    # 4 steps from 42: round(42 - 42 * i / 4) for i in 1..4.
+    assert _volumes(aioclient_mock) == [32, 21, 10, 0]
     assert sleep.waits == [0.25] * 4
 
 
@@ -352,3 +351,94 @@ async def test_cancelled_step_is_not_recorded(
     # The next fade starts from the reported 42, not from 41.
     await _fade(hass, 0.45, 1)
     assert _volumes(aioclient_mock) == [41, 43, 44, 45]
+
+
+async def test_cancelled_step_keeps_newer_volume_set(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    in_flight = asyncio.Event()
+
+    async def answer(method, url, data):
+        if data["volume"] == 41:
+            # Never answered: the fade's step is still in flight when it's
+            # stopped.
+            in_flight.set()
+            await asyncio.Event().wait()
+        return AiohttpClientMockResponse(method, url, json={})
+
+    aioclient_mock.post(f"{BASE}{API_VOLUME}", side_effect=answer)
+    first = hass.async_create_task(_fade(hass, 0.32, 10))
+    async with asyncio.timeout(1):
+        await in_flight.wait()
+        await _volume_set(hass, 0.6)
+        await first
+    await hass.async_block_till_done()
+
+    # The next fade starts from 60, and the report of 60 doesn't stop it.
+    sleep.waits.clear()
+    fade = await _start_held_fade(hass, sleep, 0.63, 1, steps=1)
+    push.send(API_VOLUME, {"volume": 60})
+    await _settle()
+    assert not fade.done()
+    sleep.resume.set()
+    async with asyncio.timeout(1):
+        await fade
+    assert _volumes(aioclient_mock) == [41, 60, 61, 62, 63]
+
+
+async def test_volume_up_stops_fade(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    fade = await _start_held_fade(hass, sleep, 0.32, 10, steps=2)
+    async with asyncio.timeout(1):
+        await hass.services.async_call(
+            "media_player", "volume_up", {"entity_id": PLAYER}, blocking=True
+        )
+        await fade
+    assert fade.exception() is None
+    sleep.resume.set()
+    await hass.async_block_till_done()
+    assert config_entry.runtime_data.volume._fade_task is None  # noqa: SLF001
+
+    # The fade's last level (40) is forgotten: the next fade starts from the
+    # reported 42.
+    sleep.hold_after = None
+    await _fade(hass, 0.45, 1)
+    assert _volumes(aioclient_mock) == [41, 40, 43, 44, 45]
+
+
+async def test_cap_below_volume_during_fade_stops_it(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    fade = await _start_held_fade(hass, sleep, 0.6, 18, steps=2)
+    async with asyncio.timeout(1):
+        await _set_cap(hass, 30)
+        await fade
+    assert fade.exception() is None
+    sleep.resume.set()
+    await hass.async_block_till_done()
+    assert _volumes(aioclient_mock) == [43, 44, 30]
+    assert config_entry.runtime_data.volume._fade_task is None  # noqa: SLF001
+
+
+async def test_cap_above_volume_during_fade_caps_remaining_steps(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    fade = await _start_held_fade(hass, sleep, 0.6, 18, steps=2)
+    await _set_cap(hass, 50)
+    assert not fade.done()
+    sleep.resume.set()
+    async with asyncio.timeout(1):
+        await fade
+    assert _volumes(aioclient_mock) == [*range(43, 51), *[50] * 10]

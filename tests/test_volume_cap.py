@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.devialet.const import API_VOLUME, API_VOLUME_DOWN, API_VOLUME_UP
+from custom_components.devialet.volume import UNCONFIRMED_TTL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, State
@@ -223,3 +224,58 @@ async def test_cap_100_changes_nothing(
     _accept_posts(aioclient_mock)
     await _call(hass, "volume_set", {"volume_level": 1.0})
     assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 100})]
+
+
+async def test_unconfirmed_lowering_is_sent_again_later(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state,
+    push: FakePush, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr("custom_components.devialet.volume.monotonic", lambda: now)
+    push.available = True
+    device_state[API_VOLUME] = {"volume": 30}
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    await _set_cap(hass, 40)
+    push.send(API_VOLUME, {"volume": 70})
+    await _settle()
+    await hass.async_block_till_done()
+
+    # The lowering was accepted but never took effect (it landed on the
+    # previous source, or a sender set the volume back).
+    now += UNCONFIRMED_TTL + 1
+    push.send(API_VOLUME, {"volume": 70})
+    await _settle()
+    await hass.async_block_till_done()
+    assert _posts(aioclient_mock) == [
+        (API_VOLUME, {"volume": 40}),
+        (API_VOLUME, {"volume": 40}),
+    ]
+
+
+async def test_old_volume_after_cap_lowering_is_not_lowered_twice(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    await _set_cap(hass, 30)
+    # An unrelated report still carries the old volume.
+    push.send(API_VOLUME, {"volume": 42})
+    await _settle()
+    await hass.async_block_till_done()
+    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 30})]
+
+
+async def test_polled_volume_above_cap_is_lowered(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    await _set_cap(hass, 50)
+    device_state[API_VOLUME] = {"volume": 70}
+    mock_device(aioclient_mock, device_state)
+    _accept_posts(aioclient_mock)
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert _posts(aioclient_mock) == [(API_VOLUME, {"volume": 50})]

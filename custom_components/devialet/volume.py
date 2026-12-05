@@ -40,9 +40,6 @@ class VolumeManager:
         """Initialize the manager, with no cap."""
         self._coordinator = coordinator
         self._cap = MAX_VOLUME
-        # The cap a reported volume is being lowered to, so a repeated report
-        # isn't acted on twice before the speaker confirms.
-        self._lowering_to: int | None = None
         self._fade_task: asyncio.Task[None] | None = None
         # The levels the running fade has sent, and its start level. A report
         # of any other level means the volume was changed elsewhere.
@@ -81,13 +78,16 @@ class VolumeManager:
         await self._async_send(self._clamp(level))
 
     async def _async_send(self, level: int) -> None:
+        sent_at = monotonic()
         self._unconfirmed = level
-        self._unconfirmed_at = monotonic()
+        self._unconfirmed_at = sent_at
         try:
             await self._coordinator.api.set_volume(level)
         except BaseException:
-            # Failed or cancelled: it may not have reached the speaker.
-            self._unconfirmed = None
+            # Failed or cancelled: it may not have reached the speaker. A newer
+            # level sent meanwhile is kept.
+            if self._unconfirmed == level and self._unconfirmed_at == sent_at:
+                self._unconfirmed = None
             raise
 
     def _recently_sent(self) -> int | None:
@@ -177,11 +177,11 @@ class VolumeManager:
         ):
             self.cancel_fade()
         if current is None or current <= self._cap:
-            self._lowering_to = None
             return
-        if self._lowering_to == self._cap:
+        # HA just sent the cap, so this report is older. If the cap never
+        # takes effect, a report after UNCONFIRMED_TTL lowers it again.
+        if self._recently_sent() == self._cap:
             return
-        self._lowering_to = self._cap
         coordinator = self._coordinator
         coordinator.config_entry.async_create_task(
             coordinator.hass, self._async_lower(self._cap), "devialet lower volume"
@@ -197,5 +197,4 @@ class VolumeManager:
                 cap,
                 err,
             )
-            # Try again on the next report.
-            self._lowering_to = None
+            # The next report above the cap tries again.
