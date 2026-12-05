@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import aiohttp
 from async_upnp_client.aiohttp import AiohttpSessionRequester
 from async_upnp_client.client_factory import UpnpFactory
-from async_upnp_client.exceptions import UpnpError
+from async_upnp_client.exceptions import UpnpActionError, UpnpError
 from async_upnp_client.profiles.dlna import DmrDevice, TransportState
 
 from homeassistant.components import ssdp
@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .devialet_api import DevialetConnectionError, DevialetError
+from .stream import alternative_urls
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +32,9 @@ MEDIA_RENDERER_STS = (
 
 # The DIDL class that has artist, album and album art
 MUSIC_TRACK = "object.item.audioItem.musicTrack"
+
+# The UPnP error the renderer gives for a URL it can't fetch
+RESOURCE_NOT_FOUND = 716
 
 # Seconds between transport state polls while waiting for a clip to end
 POLL_INTERVAL = 0.5
@@ -100,14 +104,7 @@ class DevialetRenderer:
             await device.async_update(do_ping=False)
             if device.transport_state in ACTIVE_STATES:
                 await device.async_stop()
-            metadata = await device.construct_play_media_metadata(
-                url,
-                title,
-                default_mime_type=mime_type,
-                override_upnp_class=MUSIC_TRACK if didl else None,
-                meta_data=didl,
-            )
-            await device.async_set_transport_uri(url, title, metadata)
+            await self._async_set_uri(device, url, title, mime_type, didl)
             await device.async_wait_for_can_play(CAN_PLAY_TIMEOUT)
             if not device.can_play:
                 # DmrDevice.async_play would return without sending Play.
@@ -115,6 +112,39 @@ class DevialetRenderer:
             await device.async_play()
 
         await self._async_call(play)
+
+    async def _async_set_uri(
+        self,
+        device: DmrDevice,
+        url: str,
+        title: str,
+        mime_type: str | None,
+        didl: dict[str, str] | None,
+    ) -> None:
+        """Hand the renderer url, or another way to the same stream if it refuses.
+
+        The renderer refuses what it can't fetch, e.g. any HTTPS URL.
+        """
+        alternatives = alternative_urls(self._hass, url)
+        while True:
+            metadata = await device.construct_play_media_metadata(
+                url,
+                title,
+                default_mime_type=mime_type,
+                override_upnp_class=MUSIC_TRACK if didl else None,
+                meta_data=didl,
+            )
+            try:
+                await device.async_set_transport_uri(url, title, metadata)
+            except UpnpActionError as err:
+                if err.error_code != RESOURCE_NOT_FOUND:
+                    raise
+                if (alternative := next(alternatives, None)) is None:
+                    raise
+                _LOGGER.debug("The renderer can't fetch %s, trying %s", url, alternative)
+                url = alternative
+            else:
+                return
 
     async def async_wait_finished(self, timeout: float) -> None:
         """Return once the renderer has been playing and then isn't.
