@@ -50,6 +50,7 @@ The speaker pushes changes to Home Assistant, so they show up right away. While 
 | Entity | Notes |
 | --- | --- |
 | `media_player.<name>` | Main entity. |
+| `number.<name>_max_volume` | Under Configuration. The highest volume Home Assistant allows (1–100 %, default 100). A higher volume, from Home Assistant or from elsewhere (the Devialet app, Spotify, the remote), is lowered to it. Kept across restarts. |
 | `select.<name>_source` | The source to play, for switching from the device page or a dashboard without opening the player. Unknown while the speaker plays a source that can't be selected, like Bluetooth. |
 | `select.<name>_eq_preset` | Flat, Voice or Custom. Only created if the speaker has an equalizer. |
 | `number.<name>_eq_low`, `_eq_high` | Custom EQ gains in dB. Changing one selects the Custom preset. The range comes from the speaker (±6 dB in steps of 1 on a Phantom I), or ±12 dB in steps of 0.5 if it doesn't report one. |
@@ -74,6 +75,7 @@ Use the standard `media_player.*` actions for playback, volume, source and sound
 | `devialet.set_custom_eq` | `low`, `high`: −12 to 12 dB |
 | `devialet.power_off_system` | — |
 | `devialet.reboot_system` | — (requires DOS 2.16 or newer) |
+| `devialet.fade_volume` | `volume_level`: 0 to 1, `duration`: 0 to 3600 seconds. Fades in steps of 1, at most four per second, up to the max volume. The action returns when the fade is done. A newer fade, any other volume change from Home Assistant, or a volume change on the speaker stops it. Mute is left as it is. |
 
 ```yaml
 action: devialet.set_custom_eq
@@ -130,6 +132,7 @@ automation:
 - Bluetooth and Roon Ready sources can't be selected over IP Control, so they aren't listed.
 - The playback buttons follow what the current source supports. On Optical, for example, only play and stop are offered, with no pause, next, previous or seek. Volume, mute, source, sound mode and stop are always available.
 - On Optical the player shows **On**, not **Playing**. A TV keeps sending silence over optical when it is paused, and the speaker reports that as playing, so it can't tell whether there is sound. Use the TV's own entity to know whether something is playing.
+- When the volume is turned up from elsewhere, it can be above the max volume for a moment, until the speaker reports it.
 
 ## Troubleshooting
 

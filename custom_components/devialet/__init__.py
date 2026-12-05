@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import voluptuous as vol
 
-from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
+from homeassistant.components.media_player import (
+    ATTR_MEDIA_VOLUME_LEVEL,
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+)
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -13,6 +16,7 @@ from homeassistant.helpers.service import async_register_platform_entity_service
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    ATTR_DURATION,
     ATTR_EQ_HIGH,
     ATTR_EQ_LOW,
     ATTR_EQ_PRESET,
@@ -21,6 +25,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EQ_PRESETS,
+    SERVICE_FADE_VOLUME,
     SERVICE_POWER_OFF_SYSTEM,
     SERVICE_REBOOT_SYSTEM,
     SERVICE_SET_CUSTOM_EQ,
@@ -88,6 +93,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         entity_domain=MEDIA_PLAYER_DOMAIN,
         schema=None,
         func="async_reboot",
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_FADE_VOLUME,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={
+            vol.Required(ATTR_MEDIA_VOLUME_LEVEL): vol.All(
+                vol.Coerce(float), vol.Range(0, 1)
+            ),
+            vol.Required(ATTR_DURATION): vol.All(
+                vol.Coerce(float), vol.Range(0, 3600)
+            ),
+        },
+        func="async_fade_volume",
     )
     return True
 

@@ -74,6 +74,9 @@
     },
     "reboot_system": {
       "service": "mdi:restart"
+    },
+    "fade_volume": {
+      "service": "mdi:volume-medium"
     }
   }
 }

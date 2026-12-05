@@ -1,11 +1,16 @@
 """One way to change the volume of a Devialet device."""
 from __future__ import annotations
 
+import asyncio
+from asyncio import sleep
 import logging
+from math import floor
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 
+from .const import DOMAIN
 from .devialet_api import DevialetError
 
 if TYPE_CHECKING:
@@ -14,6 +19,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 MAX_VOLUME = 100
+# The shortest time between two fade steps, in seconds.
+FADE_MIN_INTERVAL = 0.25
 
 
 class VolumeManager:
@@ -32,6 +39,10 @@ class VolumeManager:
         # The cap a reported volume is being lowered to, so a repeated report
         # isn't acted on twice before the speaker confirms.
         self._lowering_to: int | None = None
+        self._fade_task: asyncio.Task[None] | None = None
+        # The levels the running fade has sent, and its start level. A report
+        # of any other level means the volume was changed elsewhere.
+        self._fade_levels: set[int] = set()
 
     @property
     def cap(self) -> int:
@@ -50,12 +61,20 @@ class VolumeManager:
         if (current := self.current) is not None and current > self._cap:
             await self.async_set(self._cap)
 
+    def _clamp(self, level: int) -> int:
+        return max(0, min(self._cap, int(level)))
+
     async def async_set(self, level: int) -> None:
-        """Set the volume, lowered to the cap. Raises DevialetError on failure."""
-        await self._coordinator.api.set_volume(max(0, min(self._cap, int(level))))
+        """Stop any fade and set the volume, lowered to the cap.
+
+        Raises DevialetError on failure.
+        """
+        self.cancel_fade()
+        await self._coordinator.api.set_volume(self._clamp(level))
 
     async def async_step(self, up: bool) -> None:
-        """Step the volume up or down. Up does nothing at or above the cap."""
+        """Stop any fade and step the volume. Up does nothing at or above the cap."""
+        self.cancel_fade()
         if up:
             if (current := self.current) is not None and current >= self._cap:
                 return
@@ -63,10 +82,65 @@ class VolumeManager:
         else:
             await self._coordinator.api.volume_down()
 
+    async def async_fade(self, level: int, duration: float) -> None:
+        """Fade to a level, lowered to the cap, over duration seconds.
+
+        Returns when the fade is done, or when it is stopped by a newer fade,
+        another volume change from HA, or a volume change elsewhere. Raises
+        DevialetError when a step fails.
+        """
+        if (start := self.current) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="volume_unknown"
+            )
+        self.cancel_fade()
+        self._fade_levels = {start}
+        coordinator = self._coordinator
+        # Its own task, so it can be stopped. Cancelled on unload.
+        task = coordinator.config_entry.async_create_background_task(
+            coordinator.hass,
+            self._async_run_fade(start, self._clamp(level), duration),
+            "devialet fade volume",
+        )
+        self._fade_task = task
+        try:
+            await task
+        except asyncio.CancelledError:
+            # A stopped fade returns normally. A cancelled action is passed on.
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+        finally:
+            if self._fade_task is task:
+                self._fade_task = None
+
+    async def _async_run_fade(self, start: int, target: int, duration: float) -> None:
+        steps = max(1, min(abs(target - start), floor(duration / FADE_MIN_INTERVAL)))
+        wait = duration / steps
+        for i in range(1, steps + 1):
+            await sleep(wait)
+            # The cap can be lowered while fading.
+            level = self._clamp(round(start + (target - start) * i / steps))
+            self._fade_levels.add(level)
+            await self._coordinator.api.set_volume(level)
+
+    @callback
+    def cancel_fade(self) -> None:
+        """Stop the running fade, if any."""
+        if self._fade_task is not None:
+            self._fade_task.cancel()
+            self._fade_task = None
+
     @callback
     def async_handle_update(self) -> None:
-        """Lower a reported volume that is above the cap."""
+        """Stop a fade on a volume it didn't send, and lower one above the cap."""
         current = self.current
+        if (
+            self._fade_task is not None
+            and current is not None
+            and current not in self._fade_levels
+        ):
+            self.cancel_fade()
         if current is None or current <= self._cap:
             self._lowering_to = None
             return

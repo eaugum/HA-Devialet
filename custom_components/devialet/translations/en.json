@@ -154,6 +154,20 @@
     "reboot_system": {
       "name": "Reboot system",
       "description": "Reboots the Devialet device. Requires DOS 2.16 or newer."
+    },
+    "fade_volume": {
+      "name": "Fade volume",
+      "description": "Changes the volume gradually. Stops when the volume is changed another way.",
+      "fields": {
+        "volume_level": {
+          "name": "Volume level",
+          "description": "The volume to fade to, 0 to 1. Above the max volume, it fades to the max volume."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the fade takes, in seconds (0 to 3600)."
+        }
+      }
     }
   },
   "exceptions": {
@@ -177,6 +191,9 @@
     },
     "update_failed": {
       "message": "The speaker sent an unexpected answer: {error}"
+    },
+    "volume_unknown": {
+      "message": "The speaker hasn't reported its volume yet"
     }
   }
 }
