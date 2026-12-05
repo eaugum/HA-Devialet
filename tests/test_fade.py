@@ -154,13 +154,51 @@ async def test_new_fade_stops_running_fade(
 
     sleep.hold_after = None
     async with asyncio.timeout(1):
-        await _fade(hass, 0.45, 0)
+        await _fade(hass, 0.45, 1)
         await first
     assert first.exception() is None
     sleep.resume.set()
     await hass.async_block_till_done()
-    # The second fade starts from the last reported volume (42).
-    assert _volumes(aioclient_mock) == [41, 45]
+    # The second fade starts from the level the first one sent last (41), not
+    # from the last reported volume (42).
+    assert _volumes(aioclient_mock) == [41, 42, 43, 44, 45]
+
+
+async def test_late_report_of_volume_set_does_not_stop_fade(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    # The speaker hasn't reported 10 yet when the fade starts.
+    await hass.services.async_call(
+        "media_player", "volume_set",
+        {"entity_id": PLAYER, "volume_level": 0.1}, blocking=True,
+    )
+    fade = await _start_held_fade(hass, sleep, 0.14, 4, steps=1)
+    push.send(API_VOLUME, {"volume": 10})
+    await _settle()
+    assert not fade.done()
+    sleep.resume.set()
+    async with asyncio.timeout(1):
+        await fade
+    # It fades from 10, not from the older reported 42.
+    assert _volumes(aioclient_mock) == [10, 11, 12, 13, 14]
+
+
+async def test_cancelled_action_cancels_fade(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep
+) -> None:
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    fade = await _start_held_fade(hass, sleep, 0.32, 10, steps=1)
+    fade.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fade
+    assert config_entry.runtime_data.volume._fade_task is None  # noqa: SLF001
+    sleep.resume.set()
+    await hass.async_block_till_done()
+    assert _volumes(aioclient_mock) == [41]
 
 
 async def test_reported_volume_not_from_fade_stops_it(
