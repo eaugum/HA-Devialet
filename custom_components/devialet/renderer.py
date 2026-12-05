@@ -29,6 +29,9 @@ MEDIA_RENDERER_STS = (
     "urn:schemas-upnp-org:device:MediaRenderer:3",
 )
 
+# The DIDL class that has artist, album and album art
+MUSIC_TRACK = "object.item.audioItem.musicTrack"
+
 # Seconds between transport state polls while waiting for a clip to end
 POLL_INTERVAL = 0.5
 
@@ -80,15 +83,29 @@ class DevialetRenderer:
         """Return the URL of the renderer's description, once found."""
         return self._device.device.device_url if self._device else None
 
-    async def async_play(self, url: str, title: str, mime_type: str | None) -> None:
-        """Play a URL, stopping whatever the renderer is playing first."""
+    async def async_play(
+        self,
+        url: str,
+        title: str,
+        mime_type: str | None,
+        didl: dict[str, str] | None = None,
+    ) -> None:
+        """Play a URL, stopping whatever the renderer is playing first.
+
+        didl adds DIDL properties to the title, e.g. artist, album and
+        album_art_uri. The speaker shows what they say.
+        """
 
         async def play(device: DmrDevice) -> None:
             await device.async_update(do_ping=False)
             if device.transport_state in ACTIVE_STATES:
                 await device.async_stop()
             metadata = await device.construct_play_media_metadata(
-                url, title, default_mime_type=mime_type
+                url,
+                title,
+                default_mime_type=mime_type,
+                override_upnp_class=MUSIC_TRACK if didl else None,
+                meta_data=didl,
             )
             await device.async_set_transport_uri(url, title, metadata)
             await device.async_wait_for_can_play(CAN_PLAY_TIMEOUT)

@@ -10,6 +10,7 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "http",
     "ssdp"
   ],
   "documentation": "https://github.com/eaugum/HA-Devialet",
@@ -22,7 +23,7 @@
   "requirements": [
     "async-upnp-client>=0.45.0"
   ],
-  "version": "1.15.0",
+  "version": "1.16.0",
   "zeroconf": [
     "_devialet-http._tcp.local."
   ]

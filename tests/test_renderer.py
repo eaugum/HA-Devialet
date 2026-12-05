@@ -274,6 +274,26 @@ async def test_play_sends_uri_then_play(
     assert "audio/mpeg" in set_uri
 
 
+async def test_play_sends_track_info(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_play(
+        MEDIA_URL,
+        "Fun",
+        "audio/flac",
+        {"artist": "Coldplay", "album": "A Head Full Of Dreams"},
+    )
+
+    set_uri = fake.bodies[fake.actions.index("SetAVTransportURI")]
+    assert "object.item.audioItem.musicTrack" in set_uri
+    assert "upnp:artist&gt;Coldplay" in set_uri
+    assert "upnp:album&gt;A Head Full Of Dreams" in set_uri
+
+
 async def test_play_stops_what_is_playing(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
