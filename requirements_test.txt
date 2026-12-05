@@ -1,3 +1,4 @@
 pytest-homeassistant-custom-component
 pytest-cov
 async-upnp-client==0.48.2
+mutagen==1.48.1
