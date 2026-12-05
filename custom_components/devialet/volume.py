@@ -5,6 +5,7 @@ import asyncio
 from asyncio import sleep
 import logging
 from math import floor
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
@@ -21,6 +22,9 @@ _LOGGER = logging.getLogger(__name__)
 MAX_VOLUME = 100
 # The shortest time between two fade steps, in seconds.
 FADE_MIN_INTERVAL = 0.25
+# How long a level HA sent is newer than the reported volume, in seconds. The
+# speaker reports a change within about 50 ms.
+UNCONFIRMED_TTL = 2.0
 
 
 class VolumeManager:
@@ -46,6 +50,7 @@ class VolumeManager:
         # The last level HA sent that the speaker hasn't reported yet. Until
         # it does, the reported volume is older than this.
         self._unconfirmed: int | None = None
+        self._unconfirmed_at = 0.0
 
     @property
     def cap(self) -> int:
@@ -77,15 +82,28 @@ class VolumeManager:
 
     async def _async_send(self, level: int) -> None:
         self._unconfirmed = level
+        self._unconfirmed_at = monotonic()
         try:
             await self._coordinator.api.set_volume(level)
-        except DevialetError:
+        except BaseException:
+            # Failed or cancelled: it may not have reached the speaker.
             self._unconfirmed = None
             raise
+
+    def _recently_sent(self) -> int | None:
+        """Return the level HA sent last, if it's newer than the reported volume."""
+        if (
+            self._unconfirmed is not None
+            and monotonic() - self._unconfirmed_at < UNCONFIRMED_TTL
+        ):
+            return self._unconfirmed
+        return None
 
     async def async_step(self, up: bool) -> None:
         """Stop any fade and step the volume. Up does nothing at or above the cap."""
         self.cancel_fade()
+        # The level after the step isn't known until the speaker reports it.
+        self._unconfirmed = None
         if up:
             if (current := self.current) is not None and current >= self._cap:
                 return
@@ -107,7 +125,8 @@ class VolumeManager:
         self.cancel_fade()
         # Start from a level HA just sent, if the speaker hasn't reported it
         # yet. Its report, or the older one, must not stop the fade.
-        start = reported if self._unconfirmed is None else self._unconfirmed
+        sent = self._recently_sent()
+        start = reported if sent is None else sent
         self._fade_levels = {reported, start}
         coordinator = self._coordinator
         # Its own task, so it can be stopped. Cancelled on unload.

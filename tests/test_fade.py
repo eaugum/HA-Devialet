@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 )
 
 from custom_components.devialet.const import API_VOLUME, DOMAIN
+from custom_components.devialet.volume import UNCONFIRMED_TTL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -285,3 +286,69 @@ async def test_unload_stops_fade(
         await fade
     assert fade.exception() is None
     assert _volumes(aioclient_mock) == [41]
+
+
+async def _volume_set(hass: HomeAssistant, level: float) -> None:
+    await hass.services.async_call(
+        "media_player", "volume_set",
+        {"entity_id": PLAYER, "volume_level": level}, blocking=True,
+    )
+
+
+async def test_old_sent_level_is_not_used_as_start(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep,
+    push: FakePush, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr("custom_components.devialet.volume.monotonic", lambda: now)
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    await _volume_set(hass, 0.1)
+    # The speaker never reports 10: the app moves it to 55 first.
+    push.send(API_VOLUME, {"volume": 55})
+    await _settle()
+    now += UNCONFIRMED_TTL + 1
+    await _fade(hass, 0.57, 2)
+    assert _volumes(aioclient_mock) == [10, 56, 57]
+
+
+async def test_fade_after_volume_step_starts_from_report(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    _accept_posts(aioclient_mock)
+    await _volume_set(hass, 0.1)
+    await hass.services.async_call(
+        "media_player", "volume_up", {"entity_id": PLAYER}, blocking=True
+    )
+    await _fade(hass, 0.45, 1)
+    assert _volumes(aioclient_mock) == [10, 43, 44, 45]
+
+
+async def test_cancelled_step_is_not_recorded(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state, sleep, push: FakePush
+) -> None:
+    push.available = True
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    in_flight = asyncio.Event()
+    answer_first = asyncio.Event()
+
+    async def answer(method, url, data):
+        if data["volume"] == 41:
+            in_flight.set()
+            await answer_first.wait()
+        return AiohttpClientMockResponse(method, url, json={})
+
+    aioclient_mock.post(f"{BASE}{API_VOLUME}", side_effect=answer)
+    fade = hass.async_create_task(_fade(hass, 0.32, 10))
+    async with asyncio.timeout(1):
+        await in_flight.wait()
+    fade.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fade
+
+    # The next fade starts from the reported 42, not from 41.
+    await _fade(hass, 0.45, 1)
+    assert _volumes(aioclient_mock) == [41, 43, 44, 45]
