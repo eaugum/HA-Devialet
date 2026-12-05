@@ -19,16 +19,20 @@ CONFIG_FLOW = "config_flow.py"
 def find_offenders(files: dict[str, dict]) -> list[str]:
     """Return one line for each module that is not covered well enough."""
     offenders = []
+    found = False
     for path, info in sorted(files.items()):
         path = path.replace("\\", "/")
         if PACKAGE not in path:
             continue
+        found = True
         percent = info["summary"]["percent_covered"]
         name = path.rsplit(PACKAGE, 1)[1]
         if name == CONFIG_FLOW and percent < 100.0:
             offenders.append(f"{name}: {percent:.1f}% (must be 100%)")
         elif percent <= MINIMUM:
             offenders.append(f"{name}: {percent:.1f}% (must be above {MINIMUM:g}%)")
+    if not found:
+        offenders.append(f"no module under {PACKAGE} found in the report")
     return offenders
 
 

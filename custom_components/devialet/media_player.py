@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
@@ -81,6 +82,7 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     """A Devialet speaker."""
 
     _attr_name = None
+    _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_sound_mode_list = list(SOUND_MODES.values())
 
     def __init__(self, coordinator: DevialetCoordinator) -> None:
@@ -331,7 +333,7 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
                 translation_domain=DOMAIN,
                 translation_key="reboot_unsupported",
                 translation_placeholders={
-                    "version": str(self.coordinator.firmware_version)
+                    "version": self.coordinator.firmware_version or "unknown"
                 },
             )
         await self.coordinator.api.reboot_device()

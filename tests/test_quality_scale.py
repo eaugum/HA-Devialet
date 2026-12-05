@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 QUALITY_SCALE = (
@@ -70,8 +71,20 @@ RULES = {
 }
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A loader that refuses duplicate mapping keys."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [self.construct_object(key, deep=deep) for key, _ in node.value]
+        duplicates = {key for key in keys if keys.count(key) > 1}
+        if duplicates:
+            raise ValueError(f"duplicate keys: {sorted(duplicates)}")
+        return super().construct_mapping(node, deep)
+
+
 def _rules() -> dict:
-    return yaml.safe_load(QUALITY_SCALE.read_text())["rules"]
+    data = yaml.load(QUALITY_SCALE.read_text(), Loader=_UniqueKeyLoader)  # noqa: S506
+    return data["rules"]
 
 
 def _status(value) -> str:
@@ -83,11 +96,17 @@ def test_every_rule_is_listed_once():
     assert set(_rules()) == expected
 
 
+def test_duplicate_rules_are_detected():
+    with pytest.raises(ValueError, match="duplicate keys"):
+        yaml.load("rules:\n  a: done\n  a: todo\n", Loader=_UniqueKeyLoader)  # noqa: S506
+
+
 def test_statuses_are_valid():
     for name, value in _rules().items():
         if isinstance(value, str):
             assert value in {"done", "todo"}, name
             continue
+        assert "status" in value, f"{name} has no status"
         assert value["status"] in {"done", "todo", "exempt"}, name
         if value["status"] == "exempt":
             assert value.get("comment"), name

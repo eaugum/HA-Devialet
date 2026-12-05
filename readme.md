@@ -86,6 +86,8 @@ data:
 
 ## Examples
 
+Use the speaker in automations next to the TV, put night mode on a schedule, or keep a different EQ in each room.
+
 Switch to Optical when the TV turns on:
 
 ```yaml

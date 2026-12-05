@@ -69,6 +69,7 @@ async def test_setup_creates_entities(
 
     state = hass.states.get(PLAYER)
     assert state.state == "playing"
+    assert state.attributes["device_class"] == "speaker"
     assert state.attributes["volume_level"] == 0.42
     assert state.attributes["media_title"] == "Song"
     assert state.attributes["source"] == "Spotify Connect"

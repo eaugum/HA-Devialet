@@ -75,6 +75,18 @@ async def test_reboot_unsupported(
     _check(exc.value, "reboot_unsupported", {"version": "2.9.0"})
 
 
+async def test_reboot_unsupported_unknown_version(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    device_state[API_DEVICES_CURRENT]["release"] = {}
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN, "reboot_system", {"entity_id": PLAYER}, blocking=True
+        )
+    _check(exc.value, "reboot_unsupported", {"version": "unknown"})
+
+
 async def test_command_failed(
     hass: HomeAssistant, aioclient_mock, config_entry, device_state
 ) -> None:

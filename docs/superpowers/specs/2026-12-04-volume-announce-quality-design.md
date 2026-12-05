@@ -113,7 +113,7 @@ The spike (S4) showed the speaker already does this. The original design is kept
   5. Always (in `finally`): put back mute. If something was playing on a restorable source (spike S3: only `optical`), call `play_source(id)`; the speaker brings back that source's own volume. Otherwise set the volume back to the remembered level.
 - Decided after the spike (2026-12-05): the announcement volume is set after the switch to `upnp`, not before. Known limitation: the first ~0.6 s of an announcement plays at the `upnp` source's previous level.
 - The renderer is found through HA's SSDP cache: match `ssdp_location` host to the configured host, or `upnp.serialNumber` to the device serial. The location is cached. On a connection error the cache is cleared and the call retried once. Not found raises `HomeAssistantError` (`renderer_not_found`), which tells the user to check that UPnP is on in the Devialet app.
-- Manifest: `dependencies: ["media_source", "ssdp"]`, `requirements: ["async-upnp-client>=0.45.0"]` (already installed with HA, so nothing new is downloaded).
+- Manifest: `dependencies: ["ssdp"]`, `after_dependencies: ["media_source", "zeroconf"]`, `requirements: ["async-upnp-client>=0.45.0"]` (already installed with HA, so nothing new is downloaded).
 
 ### 12. Quality scale
 
