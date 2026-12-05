@@ -1,10 +1,11 @@
 """The UPnP renderer client."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 import re
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from aiohttp import ClientConnectionError
 import pytest
@@ -15,7 +16,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 
 from custom_components.devialet.devialet_api import DevialetConnectionError
 from custom_components.devialet.renderer import (
-    MEDIA_RENDERER_ST,
+    MEDIA_RENDERER_STS,
     DevialetRenderer,
     RendererNotFound,
 )
@@ -59,7 +60,8 @@ class FakeRenderer:
     """Serves the speaker's UPnP description and answers its SOAP actions.
 
     `states` are the answers to GetTransportInfo, one per call; the last one
-    repeats. GONE refuses the connection instead. `actions` records every
+    repeats. GONE refuses the connection instead. `transport_actions`, when
+    set, is what GetCurrentTransportActions answers. `actions` records every
     AVTransport action called.
     """
 
@@ -68,6 +70,7 @@ class FakeRenderer:
         self.actions: list[str] = []
         self.bodies: list[str] = []
         self.fault: str | None = None
+        self.transport_actions: str | None = None
 
     def serve(self, aioclient_mock: AiohttpClientMocker, location: str) -> None:
         base = location.rsplit("/", 1)[0]
@@ -108,6 +111,8 @@ class FakeRenderer:
                 "<CurrentTransportStatus>OK</CurrentTransportStatus>"
                 "<CurrentSpeed>1</CurrentSpeed>"
             )
+        elif action == "GetCurrentTransportActions" and self.transport_actions:
+            args = f"<Actions>{self.transport_actions}</Actions>"
         return AiohttpClientMockResponse(
             method,
             url,
@@ -115,24 +120,57 @@ class FakeRenderer:
         )
 
 
-def renderer_info(location: str, serial: str) -> SsdpServiceInfo:
+# The Phantom answers SSDP searches as MediaRenderer:2 only.
+RENDERER_2 = "urn:schemas-upnp-org:device:MediaRenderer:2"
+
+
+def renderer_info(
+    location: str, serial: str, st: str = RENDERER_2
+) -> SsdpServiceInfo:
     """What HA's SSDP cache holds for a renderer."""
     return SsdpServiceInfo(
-        ssdp_usn=f"uuid:{serial}::{MEDIA_RENDERER_ST}",
-        ssdp_st=MEDIA_RENDERER_ST,
+        ssdp_usn=f"uuid:{serial}::{st}",
+        ssdp_st=st,
         ssdp_location=location,
         upnp={"serialNumber": serial, "friendlyName": "Phantom I"},
     )
 
 
+class SsdpCache:
+    """HA's SSDP cache, which keeps each entry under the ST it was found with.
+
+    `entries` is what it holds. If `sequence` is set, the n-th lookup of the
+    renderer (one call per ST) sees sequence[n] instead; the last one repeats.
+    """
+
+    def __init__(self) -> None:
+        self.entries = [renderer_info(LOCATION, SERIAL)]
+        self.sequence: list[list[SsdpServiceInfo]] | None = None
+        self.searched: list[str] = []
+
+    async def lookup(self, hass: HomeAssistant, st: str) -> list[SsdpServiceInfo]:
+        entries = self.entries
+        if self.sequence:
+            index = len(self.searched) // len(MEDIA_RENDERER_STS)
+            entries = self.sequence[min(index, len(self.sequence) - 1)]
+        self.searched.append(st)
+        return [info for info in entries if info.ssdp_st == st]
+
+    @property
+    def lookups(self) -> int:
+        """How many times the renderer was looked up."""
+        return len(self.searched) // len(MEDIA_RENDERER_STS)
+
+
 @pytest.fixture
-def discovered() -> Iterator[AsyncMock]:
+def discovered() -> Iterator[SsdpCache]:
     """HA's SSDP cache. Holds the speaker unless a test changes it."""
+    cache = SsdpCache()
     with patch(
         "custom_components.devialet.renderer.ssdp.async_get_discovery_info_by_st",
-        return_value=[renderer_info(LOCATION, SERIAL)],
-    ) as lookup:
-        yield lookup
+        new=cache.lookup,
+    ):
+        yield cache
 
 
 @pytest.fixture(autouse=True)
@@ -147,10 +185,10 @@ def make_renderer(hass: HomeAssistant) -> DevialetRenderer:
 
 
 async def test_found_by_host(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     other = "http://192.168.1.60:40000/other.xml"
-    discovered.return_value = [
+    discovered.entries = [
         renderer_info(other, "OTHER"),
         renderer_info(LOCATION, "SOMETHING-ELSE"),
     ]
@@ -163,14 +201,14 @@ async def test_found_by_host(
 
     assert renderer.location == LOCATION
     assert fake.actions == ["Stop"]
-    discovered.assert_awaited_once_with(hass, MEDIA_RENDERER_ST)
+    assert discovered.searched == list(MEDIA_RENDERER_STS)
 
 
 async def test_found_by_serial_when_host_differs(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     elsewhere = "http://10.0.0.9:40611/8f812c5d.xml"
-    discovered.return_value = [
+    discovered.entries = [
         renderer_info("http://192.168.1.60:40000/other.xml", "OTHER"),
         renderer_info(elsewhere, SERIAL),
     ]
@@ -185,9 +223,9 @@ async def test_found_by_serial_when_host_differs(
 
 
 async def test_not_found_raises(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
-    discovered.return_value = []
+    discovered.entries = []
     renderer = make_renderer(hass)
 
     with pytest.raises(RendererNotFound):
@@ -196,9 +234,9 @@ async def test_not_found_raises(
 
 
 async def test_not_found_without_serial(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
-    discovered.return_value = [renderer_info("http://10.0.0.9:40611/x.xml", SERIAL)]
+    discovered.entries = [renderer_info("http://10.0.0.9:40611/x.xml", SERIAL)]
     renderer = DevialetRenderer(hass, HOST, lambda: None)
 
     with pytest.raises(RendererNotFound):
@@ -206,7 +244,7 @@ async def test_not_found_without_serial(
 
 
 async def test_play_sends_uri_then_play(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     fake = FakeRenderer(["NO_MEDIA_PRESENT"])
     fake.serve(aioclient_mock, LOCATION)
@@ -223,7 +261,7 @@ async def test_play_sends_uri_then_play(
 
 
 async def test_play_stops_what_is_playing(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     fake = FakeRenderer(["PLAYING", "STOPPED"])
     fake.serve(aioclient_mock, LOCATION)
@@ -236,7 +274,7 @@ async def test_play_stops_what_is_playing(
 
 
 async def test_wait_finished(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     fake = FakeRenderer(["TRANSITIONING", "PLAYING", "PLAYING", "STOPPED"])
     fake.serve(aioclient_mock, LOCATION)
@@ -248,7 +286,7 @@ async def test_wait_finished(
 
 
 async def test_wait_finished_times_out(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     fake = FakeRenderer(["PLAYING"])
     fake.serve(aioclient_mock, LOCATION)
@@ -262,7 +300,7 @@ async def test_wait_finished_times_out(
 
 
 async def test_location_changed_is_rediscovered(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     FakeRenderer().serve(aioclient_mock, LOCATION)
     renderer = make_renderer(hass)
@@ -276,23 +314,23 @@ async def test_location_changed_is_rediscovered(
     )
     fake = FakeRenderer()
     fake.serve(aioclient_mock, NEW_LOCATION)
-    discovered.return_value = [renderer_info(NEW_LOCATION, SERIAL)]
+    discovered.entries = [renderer_info(NEW_LOCATION, SERIAL)]
 
     await renderer.async_stop()
 
     assert renderer.location == NEW_LOCATION
     assert fake.actions == ["Stop"]
-    assert discovered.await_count == 2
+    assert discovered.lookups == 2
 
 
 async def test_wait_finished_after_moving(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     """A renderer that moved to a new port mid-clip has stopped playing it."""
     FakeRenderer(["PLAYING", GONE]).serve(aioclient_mock, LOCATION)
     moved = FakeRenderer(["NO_MEDIA_PRESENT"])
     moved.serve(aioclient_mock, NEW_LOCATION)
-    discovered.side_effect = [
+    discovered.sequence = [
         [renderer_info(LOCATION, SERIAL)],
         [renderer_info(NEW_LOCATION, SERIAL)],
     ]
@@ -305,19 +343,19 @@ async def test_wait_finished_after_moving(
 
 
 async def test_connection_error_twice_raises(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     aioclient_mock.get(LOCATION, exc=ClientConnectionError("refused"))
     renderer = make_renderer(hass)
 
     with pytest.raises(DevialetConnectionError):
         await renderer.async_stop()
-    assert discovered.await_count == 2
+    assert discovered.lookups == 2
     assert renderer.location is None
 
 
 async def test_upnp_error_raises(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: AsyncMock
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
 ) -> None:
     fake = FakeRenderer()
     fake.fault = "Stop"
@@ -328,4 +366,89 @@ async def test_upnp_error_raises(
         await renderer.async_stop()
     # Not a connection problem, so the renderer is kept and not looked up again.
     assert renderer.location == LOCATION
-    assert discovered.await_count == 1
+    assert discovered.lookups == 1
+
+
+async def test_found_under_media_renderer_2(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    """The Phantom answers SSDP only as MediaRenderer:2, never :1."""
+    discovered.entries = [
+        renderer_info(LOCATION, SERIAL, st="upnp:rootdevice"),
+        renderer_info(LOCATION, SERIAL, st=RENDERER_2),
+    ]
+    fake = FakeRenderer()
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_stop()
+
+    assert renderer.location == LOCATION
+    assert fake.actions == ["Stop"]
+
+
+async def test_play_raises_when_play_not_allowed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    fake = FakeRenderer(["NO_MEDIA_PRESENT"])
+    fake.transport_actions = "Stop"
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with (
+        patch("custom_components.devialet.renderer.CAN_PLAY_TIMEOUT", 0),
+        pytest.raises(DevialetConnectionError),
+    ):
+        await renderer.async_play(MEDIA_URL, "Announcement", "audio/mpeg")
+    assert "SetAVTransportURI" in fake.actions
+    assert "Play" not in fake.actions
+
+
+async def test_wait_finished_when_never_playing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    """A clip shorter than a poll, or never played, doesn't wait out the timeout."""
+    fake = FakeRenderer(["STOPPED"])
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    with (
+        patch("custom_components.devialet.renderer.POLL_INTERVAL", 0.01),
+        patch("custom_components.devialet.renderer.START_TIMEOUT", 0.05),
+    ):
+        await asyncio.wait_for(renderer.async_wait_finished(300), 2)
+
+    assert fake.actions.count("GetTransportInfo") > 1
+
+
+async def test_wait_finished_through_rebuffering(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    fake = FakeRenderer(["PLAYING", "TRANSITIONING", "PLAYING", "STOPPED"])
+    fake.serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+
+    await renderer.async_wait_finished(5)
+
+    assert fake.actions.count("GetTransportInfo") == 4
+
+
+async def test_timeout_is_rediscovered(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, discovered: SsdpCache
+) -> None:
+    FakeRenderer().serve(aioclient_mock, LOCATION)
+    renderer = make_renderer(hass)
+    await renderer.async_stop()
+
+    # The old port no longer answers at all; the requester times out.
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(exact(f"http://{HOST}:40611{AVT_CONTROL}"), exc=TimeoutError())
+    fake = FakeRenderer()
+    fake.serve(aioclient_mock, NEW_LOCATION)
+    discovered.entries = [renderer_info(NEW_LOCATION, SERIAL)]
+
+    await renderer.async_stop()
+
+    assert renderer.location == NEW_LOCATION
+    assert fake.actions == ["Stop"]
+    assert discovered.lookups == 2

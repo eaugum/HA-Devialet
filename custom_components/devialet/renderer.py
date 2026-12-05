@@ -20,13 +20,29 @@ from .devialet_api import DevialetConnectionError, DevialetError
 
 _LOGGER = logging.getLogger(__name__)
 
-MEDIA_RENDERER_ST = "urn:schemas-upnp-org:device:MediaRenderer:1"
+# HA's SSDP cache keeps each entry under the ST the device answered with. The
+# Phantom answers as MediaRenderer:2; match the same versions as dlna_dmr.
+MEDIA_RENDERER_STS = (
+    "urn:schemas-upnp-org:device:MediaRenderer:1",
+    "urn:schemas-upnp-org:device:MediaRenderer:2",
+    "urn:schemas-upnp-org:device:MediaRenderer:3",
+)
 
 # Seconds between transport state polls while waiting for a clip to end
 POLL_INTERVAL = 0.5
 
+# Seconds to wait for a clip to start playing. A clip shorter than one poll,
+# or one the renderer never plays, counts as finished after this.
+START_TIMEOUT = 10
+
+# Seconds to wait for the renderer to allow Play after a new URL
+CAN_PLAY_TIMEOUT = 5
+
 # Transport states with media loaded that has to be stopped before a new URL
 ACTIVE_STATES = (TransportState.PLAYING, TransportState.PAUSED_PLAYBACK)
+
+# Once a clip has played, these states mean it still is (e.g. rebuffering)
+STILL_PLAYING_STATES = (TransportState.PLAYING, TransportState.TRANSITIONING)
 
 
 class RendererNotFound(DevialetError):
@@ -67,7 +83,10 @@ class DevialetRenderer:
                 url, title, default_mime_type=mime_type
             )
             await device.async_set_transport_uri(url, title, metadata)
-            await device.async_wait_for_can_play()
+            await device.async_wait_for_can_play(CAN_PLAY_TIMEOUT)
+            if not device.can_play:
+                # DmrDevice.async_play would return without sending Play.
+                raise DevialetConnectionError("The renderer didn't allow Play")
             await device.async_play()
 
         await self._async_call(play)
@@ -75,17 +94,25 @@ class DevialetRenderer:
     async def async_wait_finished(self, timeout: float) -> None:
         """Return once the renderer has been playing and then isn't.
 
-        Raises TimeoutError if that doesn't happen within timeout seconds.
+        Also returns if it hasn't started playing within START_TIMEOUT
+        seconds. Raises TimeoutError if the clip is still playing after
+        timeout seconds.
         """
         played = False
+        loop = asyncio.get_running_loop()
+        start_deadline = loop.time() + START_TIMEOUT
 
         async def poll(device: DmrDevice) -> None:
             nonlocal played
             while True:
                 await device.async_update(do_ping=False)
-                if device.transport_state == TransportState.PLAYING:
+                state = device.transport_state
+                if state == TransportState.PLAYING:
                     played = True
-                elif played:
+                elif played and state not in STILL_PLAYING_STATES:
+                    return
+                elif not played and loop.time() >= start_deadline:
+                    _LOGGER.debug("Renderer never started playing")
                     return
                 await asyncio.sleep(POLL_INTERVAL)
 
@@ -133,9 +160,16 @@ class DevialetRenderer:
 
     async def _async_find_location(self) -> str:
         """Find the renderer in HA's SSDP cache, by host or else by serial."""
-        renderers = await ssdp.async_get_discovery_info_by_st(
-            self._hass, MEDIA_RENDERER_ST
-        )
+        renderers = [
+            info
+            for found in await asyncio.gather(
+                *(
+                    ssdp.async_get_discovery_info_by_st(self._hass, st)
+                    for st in MEDIA_RENDERER_STS
+                )
+            )
+            for info in found
+        ]
         locations = [info.ssdp_location for info in renderers if info.ssdp_location]
         for location in locations:
             if urlparse(location).hostname == self._host:
