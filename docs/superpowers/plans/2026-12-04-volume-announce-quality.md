@@ -19,7 +19,7 @@
 - Every raised `HomeAssistantError` and `ServiceValidationError` uses `translation_domain=DOMAIN` and a `translation_key`.
 - Volume is only set over IP Control (0–100 integers), never over UPnP RenderingControl.
 - Unique IDs of existing entities don't change.
-- Each phase ends with a version bump in `manifest.json`, a PR, a merge and a non-prerelease GitHub release: A → 1.13.0, B → 1.14.0, C → 1.15.0, D → 1.16.0.
+- Each phase ends with a version bump in `manifest.json`, a PR, a merge and a non-prerelease GitHub release: A → 1.13.0, B → 1.14.0, D → 1.15.0. (C was dropped after the spike; D moved up from 1.16.0.)
 - Before every commit: `ruff check custom_components tests` and `pytest -q`, both clean.
 - Local test environment (none is checked in): `python3.14 -m venv .venv && .venv/bin/pip install -r requirements_test.txt ruff pytest-cov`. `.venv` must be in `.gitignore`.
 
@@ -242,7 +242,7 @@ def test_gold_is_reached(): ...
 
 ---
 
-## Phase C: Volume per source (PR, release 1.15.0). Skip if the spike (S4) showed the speaker already does this.
+## Phase C: Volume per source. DROPPED: the spike (S4) showed the speaker already does this. Task 9 is skipped.
 
 ### Task 9: Remember volume per source
 
@@ -268,7 +268,7 @@ def test_gold_is_reached(): ...
 
 ---
 
-## Phase D: play_media and announcements (PR, release 1.16.0)
+## Phase D: play_media and announcements (PR, release 1.15.0)
 
 ### Task 10: DevialetRenderer (UPnP)
 
@@ -328,11 +328,12 @@ def test_gold_is_reached(): ...
 
 **Interfaces:**
 - Consumes: `VolumeManager.async_set`, `cancel_fade`, `cap` and `suspend()` (Tasks 7–9; if Phase C was dropped, add a no-op `suspend()` in this task), `DevialetRenderer.async_play`, `async_wait_finished` and `async_stop` (Task 10), and `api.play_source`, `mute` and `unmute`.
-- Produces: `RESTORABLE_SOURCES: frozenset[str]` (from the spike; assumed `{"optical", "spotifyconnect"}`), `ANNOUNCE_TIMEOUT = 300`, `class Announcer` with `async def async_announce(self, url: str, title: str, mime_type: str | None) -> None`.
+- Produces: `RESTORABLE_SOURCES: frozenset[str]` (from the spike; from the spike: `{"optical"}`), `ANNOUNCE_TIMEOUT = 300`, `class Announcer` with `async def async_announce(self, url: str, title: str, mime_type: str | None) -> None`.
 
 - [ ] **Step 1: Write failing tests** (FakeRenderer from Task 11):
   - `test_announce_restores_optical`: on optical, playing, volume 42, unmuted → announce → after `finish()`: POST `.../sources/src-optical/playback/play`, and the volume is back at 42.
-  - `test_announce_volume_option`: option 60, cap 50 → POST `{"volume": 50}` before play, `{"volume": 42}` after.
+  - `test_announce_volume_option`: option 60, cap 50 → after play, once the source reports `upnp`, POST `{"volume": 50}`; after `finish()` and the Optical `play_source`, no volume POST (the speaker restores Optical's own volume).
+  - `test_announce_volume_restored_when_nothing_resumed`: idle, option 60 → after `finish()`, POST back to the remembered volume.
   - `test_announce_unmutes_and_mutes_again`.
   - `test_announce_when_idle` (Review Focus 3): `playback` is None → no `play_source` POST; volume restored.
   - `test_announce_does_not_resume_airplay`: airplay playing → no `play_source`.
@@ -344,4 +345,4 @@ def test_gold_is_reached(): ...
 - [ ] **Step 3: Implement** the flow from the spec ("1. Announcements and play_media"), under an `asyncio.Lock`. The restore runs in `finally`.
 - [ ] **Step 4: Run the whole suite and the coverage check**: PASS, with every module above 95%.
 - [ ] **Step 5: Try it on the real speaker with the user**: `tts.speak` to `media_player.devialet_speaker` while on Optical and on Spotify. Check that both restore.
-- [ ] **Step 6: README.** Features (announcements, TTS, playing URLs), Configure (announcement volume), Limitations (AirPlay and Bluetooth aren't resumed after an announcement; the renderer must be found over SSDP, so HA and the speaker must be on the same subnet), and an example `tts.speak`. Bump to 1.16.0, commit `Announce over UPnP and restore what was playing`, then PR, merge and release `v1.16.0`.
+- [ ] **Step 6: README.** Features (announcements, TTS, playing URLs), Configure (announcement volume), Limitations (AirPlay and Bluetooth aren't resumed after an announcement; the renderer must be found over SSDP, so HA and the speaker must be on the same subnet), and an example `tts.speak`. Bump to 1.15.0, commit `Announce over UPnP and restore what was playing`, then PR, merge and release `v1.15.0`.

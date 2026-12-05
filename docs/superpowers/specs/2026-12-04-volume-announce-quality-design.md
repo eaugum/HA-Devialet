@@ -107,9 +107,11 @@ The spike (S4) showed the speaker already does this. The original design is kept
 - Without `announce`, the URL is played over UPnP and the speaker stays on that source. This also gives radio and file playback.
 - With `announce: true`, under a lock so announcements play one at a time:
   1. Remember the source (ID and type), whether it was playing, the volume and mute. Stop any fade.
-  2. Unmute. If **Announcement volume** (option `announce_volume`, 0 = keep, default 0) is set, set it, clamped to the cap.
-  3. Play the URL over UPnP. Wait until the renderer has been `PLAYING` and then isn't (polled every 0.5 s). Give up after `ANNOUNCE_TIMEOUT = 300` s and stop it.
-  4. Always (in `finally`): put back the volume and mute. If something was playing on a restorable source (from S3: only `optical`), call `play_source(id)`.
+  2. Unmute. Play the URL over UPnP.
+  3. If **Announcement volume** (option `announce_volume`, 0 = keep, default 0) is set: wait until IP Control reports source `upnp` (polled every 0.5 s, up to `SOURCE_SWITCH_TIMEOUT = 5` s), then set it, clamped to the cap. The speaker keeps a volume per source (spike S4), so this only changes the `upnp` source's volume. It's left there, so the next announcement starts at that level.
+  4. Wait until the renderer has been `PLAYING` and then isn't (polled every 0.5 s). Give up after `ANNOUNCE_TIMEOUT = 300` s and stop it.
+  5. Always (in `finally`): put back mute. If something was playing on a restorable source (spike S3: only `optical`), call `play_source(id)`; the speaker brings back that source's own volume. Otherwise set the volume back to the remembered level.
+- Decided after the spike (2026-12-05): the announcement volume is set after the switch to `upnp`, not before. Known limitation: the first ~0.6 s of an announcement plays at the `upnp` source's previous level.
 - The renderer is found through HA's SSDP cache: match `ssdp_location` host to the configured host, or `upnp.serialNumber` to the device serial. The location is cached. On a connection error the cache is cleared and the call retried once. Not found raises `HomeAssistantError` (`renderer_not_found`), which tells the user to check that UPnP is on in the Devialet app.
 - Manifest: `dependencies: ["media_source", "ssdp"]`, `requirements: ["async-upnp-client>=0.45.0"]` (already installed with HA, so nothing new is downloaded).
 
@@ -129,6 +131,6 @@ One PR per phase, each followed by a merge and a non-prerelease GitHub release, 
 | A | Quality scale (12) | 1.13.0 |
 | B | VolumeManager, volume cap (4), fade (3) | 1.14.0 |
 | C | Volume per source (2): **dropped** after the spike (S4) | — |
-| D | play_media and announcements (1) | 1.16.0 |
+| D | play_media and announcements (1) | 1.15.0 (moved up from 1.16.0 after C was dropped) |
 
 The spike (Task 1) runs first, with the user at the speaker, because it decides C and the shape of D.
