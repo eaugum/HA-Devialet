@@ -10,4 +10,4 @@ Control a Devialet speaker over the local IP Control API.
 - Shows the speaker as unavailable when it can't be reached
 - Discovers speakers on the network and follows them when their IP address changes
 
-Requires Home Assistant 2024.11 or newer.
+Requires Home Assistant 2025.10 or newer.

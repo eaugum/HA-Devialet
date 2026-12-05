@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import pytest
 import yaml
 
 QUALITY_SCALE = (
@@ -94,7 +93,6 @@ def test_statuses_are_valid():
             assert value.get("comment"), name
 
 
-@pytest.mark.xfail(strict=True, reason="until Task 6")
 def test_gold_is_reached():
     rules = _rules()
     for tier in ("bronze", "silver", "gold"):

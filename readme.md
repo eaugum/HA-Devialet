@@ -35,7 +35,15 @@ Speakers on your network are discovered automatically and show up under **Settin
 1. Go to **Settings → Devices & services → Add integration** and search for **Devialet**.
 2. Enter the speaker's IP address.
 
-If a speaker gets a new IP address, the integration picks it up when the speaker announces itself on the network. You can also change it yourself: open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. The interval only applies while push notifications are down; while they are connected, the integration polls once a minute as a fallback.
+If a speaker gets a new IP address, the integration picks it up when the speaker announces itself on the network. You can also change it yourself: open the integration's menu (⋮) and choose **Reconfigure**. To change the polling interval (5–60 s, default 10), use **Configure**. See [How data is updated](#how-data-is-updated).
+
+## Supported devices
+
+Tested on a Phantom I 108 dB with DOS 2.19.1. Other speakers with IP Control (Phantom II, Phantom Reactor, Dione) should work, but are untested. Stereo pairs are untested too.
+
+## How data is updated
+
+The speaker pushes changes to Home Assistant, so they show up right away. While push is connected, the integration also polls once a minute as a fallback. While push is down, it polls at the configured interval instead (5–60 s, default 10).
 
 ## Entities
 
@@ -76,6 +84,39 @@ data:
   high: -1.5
 ```
 
+## Examples
+
+Switch to Optical when the TV turns on:
+
+```yaml
+automation:
+  - alias: Speaker to Optical with the TV
+    triggers:
+      - trigger: state
+        entity_id: media_player.tv
+        to: "on"
+    actions:
+      - action: media_player.select_source
+        target:
+          entity_id: media_player.living_room
+        data:
+          source: Optical
+```
+
+Turn on night mode at 22:00:
+
+```yaml
+automation:
+  - alias: Night mode in the evening
+    triggers:
+      - trigger: time
+        at: "22:00:00"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.living_room_night_mode
+```
+
 ## Requirements
 
 - Home Assistant 2025.10 or newer
@@ -91,6 +132,16 @@ data:
 ## Troubleshooting
 
 On the device page, open the menu (⋮) and choose **Download diagnostics**. The file has the speaker's device and system info and its latest state, with the serial number and device ID removed. Attach it when you open an issue.
+
+**The speaker shows as unavailable.** Check that Home Assistant and the speaker are on the same network, that IP Control is on, and that the IP address is right. You can change it with **Reconfigure**.
+
+**Changes are slow.** Push is probably down, so the integration is polling. Open the diagnostics and check `push_connected`. If it is `false`, check the network between Home Assistant and the speaker.
+
+## Removing the integration
+
+1. Go to **Settings → Devices & services → Devialet**.
+2. Open the menu (⋮) and choose **Delete**.
+3. If you installed it with HACS, remove it there too.
 
 ## License
 
