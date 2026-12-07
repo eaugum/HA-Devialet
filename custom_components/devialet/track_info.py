@@ -29,6 +29,9 @@ DEFAULT_TITLE = "Home Assistant"
 
 COVER_URL = "/api/devialet/cover"
 
+RADIO_BROWSER = "radio_browser"
+RADIO_BROWSER_PREFIX = f"media-source://{RADIO_BROWSER}/"
+
 # Image files next to the track that are taken as its cover, in this order
 COVER_FILES = ("cover", "folder", "front", "album", "albumart")
 COVER_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
@@ -57,14 +60,23 @@ class TrackInfo:
 
 
 async def async_get_track_info(
-    hass: HomeAssistant, media_path: str | None, extra: dict[str, Any]
+    hass: HomeAssistant,
+    media_path: str | None,
+    extra: dict[str, Any],
+    media_source_id: str | None = None,
 ) -> TrackInfo:
     """Gather what to show for a track.
 
     media_path is the path a media source item resolved to, e.g.
-    /media/local/Album/01.flac. What extra gives wins over the file's tags.
+    /media/local/Album/01.flac. media_source_id is the item played, e.g.
+    media-source://radio_browser/<station uuid>. What extra gives wins over
+    the file's tags and the station.
     """
     info = _from_extra(extra)
+    if media_source_id and (station := await _async_station(hass, media_source_id)):
+        name, favicon = station
+        info.title = info.title or name
+        info.image_url = info.image_url or favicon
     if media_path and (found := _local_file(hass, media_path)):
         media_dir, relative = found
         tags = await hass.async_add_executor_job(
@@ -100,6 +112,30 @@ def _from_extra(extra: dict[str, Any]) -> TrackInfo:
         album=_text(metadata.get("albumName")) or _text(metadata.get("album")),
         image_url=_text(extra.get("thumb")) or _text(image),
     )
+
+
+async def _async_station(
+    hass: HomeAssistant, media_source_id: str
+) -> tuple[str | None, str | None] | None:
+    """Return (name, logo) of a Radio Browser station, or None.
+
+    Resolving a station gives only its stream URL, so the name is looked up
+    through the Radio Browser integration's client.
+    """
+    if not media_source_id.startswith(RADIO_BROWSER_PREFIX):
+        return None
+    uuid = media_source_id.removeprefix(RADIO_BROWSER_PREFIX).strip("/")
+    entries = hass.config_entries.async_loaded_entries(RADIO_BROWSER)
+    if not uuid or not entries:
+        return None
+    try:
+        station = await entries[0].runtime_data.station(uuid=uuid)
+    except Exception:  # noqa: BLE001 - the title is only nice to have
+        _LOGGER.debug("Could not look up radio station %s", uuid, exc_info=True)
+        return None
+    if not station:
+        return None
+    return _text(station.name), _text(station.favicon)
 
 
 def _text(value: Any) -> str | None:

@@ -294,3 +294,45 @@ async def _setup_http(hass: HomeAssistant) -> None:
 
     assert await async_setup_component(hass, "http", {})
     hass.http.register_view(DevialetCoverView())
+
+
+RADIO_ID = "media-source://radio_browser/9617a958-0601-11e8-ae97-52543be04c81"
+
+
+@pytest.fixture
+def station(hass: HomeAssistant):
+    """A loaded Radio Browser entry; set what its client's station() returns."""
+    client = MagicMock()
+    client.station = AsyncMock(
+        return_value=MagicMock(favicon="https://nrk.no/p3.png")
+    )
+    client.station.return_value.name = "NRK P3"
+    entry = MagicMock(runtime_data=client)
+    with patch.object(
+        hass.config_entries,
+        "async_loaded_entries",
+        side_effect=lambda domain: [entry] if domain == "radio_browser" else [],
+    ):
+        yield client.station
+
+
+async def test_radio_station_name_and_logo(hass: HomeAssistant, station) -> None:
+    info = await async_get_track_info(hass, None, {}, RADIO_ID)
+    station.assert_awaited_once_with(uuid="9617a958-0601-11e8-ae97-52543be04c81")
+    assert info == TrackInfo("NRK P3", image_url="https://nrk.no/p3.png")
+
+
+async def test_extra_title_wins_over_station(hass: HomeAssistant, station) -> None:
+    info = await async_get_track_info(hass, None, {"title": "Mine"}, RADIO_ID)
+    assert info == TrackInfo("Mine", image_url="https://nrk.no/p3.png")
+
+
+async def test_station_lookup_failure_falls_back(hass: HomeAssistant, station) -> None:
+    station.side_effect = OSError("down")
+    info = await async_get_track_info(hass, None, {}, RADIO_ID)
+    assert info == TrackInfo(DEFAULT_TITLE)
+
+
+async def test_no_radio_browser_entry(hass: HomeAssistant) -> None:
+    info = await async_get_track_info(hass, None, {}, RADIO_ID)
+    assert info == TrackInfo(DEFAULT_TITLE)
