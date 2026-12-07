@@ -257,8 +257,9 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         An announcement plays and then puts back what was playing.
         """
         mime_type = media_type if "/" in media_type else None
-        media_path = None
+        media_path = source_id = None
         if media_source.is_media_source_id(media_id):
+            source_id = media_id
             sourced = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
             )
@@ -266,7 +267,9 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
             mime_type = sourced.mime_type
         url = async_process_play_media_url(self.hass, media_id)
         extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
-        track = await async_get_track_info(self.hass, media_path, extra)
+        track = await async_get_track_info(
+            self.hass, media_path, extra, source_id
+        )
         try:
             if kwargs.get(ATTR_MEDIA_ANNOUNCE):
                 await self.coordinator.announcer.async_announce(
