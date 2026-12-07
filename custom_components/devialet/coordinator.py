@@ -25,6 +25,7 @@ from .const import (
     API_SYSTEMS_CURRENT,
     API_VOLUME,
     DOMAIN,
+    EQ_PRESET_NIGHT,
     FEATURE_NIGHT_MODE,
     HIDDEN_SOURCES,
     PUSH_SCAN_INTERVAL,
@@ -320,3 +321,30 @@ class DevialetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def night_mode_supported(self) -> bool:
         """Return True if the system reports night mode support."""
         return FEATURE_NIGHT_MODE in (self.system_info.get("availableFeatures") or [])
+
+    @property
+    def night_mode_on(self) -> bool:
+        """Return True if night mode is on."""
+        return ((self.data or {}).get("night_mode") or {}).get("nightMode") == "on"
+
+    @property
+    def eq_preset(self) -> str | None:
+        """Return the EQ preset in effect, "night" in night mode, or None while the EQ is off."""
+        if self.night_mode_supported and self.night_mode_on:
+            return EQ_PRESET_NIGHT
+        if self.equalizer.get("enabled") is False:
+            return None
+        return self.equalizer.get("preset")
+
+    async def async_set_eq_preset(self, preset: str) -> None:
+        """Select an EQ preset, or night mode.
+
+        The speaker turns the EQ off in night mode, so a preset only takes
+        effect once night mode is off.
+        """
+        if preset == EQ_PRESET_NIGHT:
+            await self.api.set_night_mode(True)
+            return
+        if self.night_mode_on:
+            await self.api.set_night_mode(False)
+        await self.api.set_eq_preset(preset)

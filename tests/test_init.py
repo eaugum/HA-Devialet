@@ -75,7 +75,7 @@ async def test_setup_creates_entities(
     assert state.attributes["source"] == "Spotify Connect"
     assert state.attributes["source_list"] == ["Spotify Connect", "AirPlay", "Optical"]
     assert state.attributes["sound_mode"] == "Flat"
-    assert state.attributes["sound_mode_list"] == ["Flat", "Voice", "Custom"]
+    assert state.attributes["sound_mode_list"] == ["Flat", "Voice", "Custom", "Night mode"]
     assert state.attributes["entity_picture"]
     assert state.attributes["reboot_supported"] is True
 

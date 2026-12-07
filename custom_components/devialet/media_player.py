@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     EQ_PRESET_CUSTOM,
     EQ_PRESET_FLAT,
+    EQ_PRESET_NIGHT,
     EQ_PRESET_VOICE,
 )
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
@@ -74,6 +75,7 @@ SOUND_MODES = {
     EQ_PRESET_FLAT: "Flat",
     EQ_PRESET_VOICE: "Voice",
     EQ_PRESET_CUSTOM: "Custom",
+    EQ_PRESET_NIGHT: "Night mode",
 }
 SOUND_MODE_TO_PRESET = {name: preset for preset, name in SOUND_MODES.items()}
 
@@ -95,7 +97,6 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
 
     _attr_name = None
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
-    _attr_sound_mode_list = list(SOUND_MODES.values())
 
     def __init__(self, coordinator: DevialetCoordinator) -> None:
         """Initialize the media player."""
@@ -211,12 +212,18 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
         return list(self.coordinator.sources) or None
 
     @property
+    def sound_mode_list(self) -> list[str]:
+        """Return the EQ presets, and night mode if the speaker has it."""
+        return [
+            name
+            for preset, name in SOUND_MODES.items()
+            if preset != EQ_PRESET_NIGHT or self.coordinator.night_mode_supported
+        ]
+
+    @property
     def sound_mode(self) -> str | None:
-        """Return the current EQ preset."""
-        equalizer = self._get("equalizer")
-        if equalizer.get("enabled") is False:
-            return None
-        preset = equalizer.get("preset")
+        """Return the current EQ preset, or night mode."""
+        preset = self.coordinator.eq_preset
         return SOUND_MODES.get(preset, preset) if preset else None
 
     @property
@@ -357,13 +364,14 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
     @devialet_command
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select an EQ preset."""
-        if (preset := SOUND_MODE_TO_PRESET.get(sound_mode)) is None:
+        preset = SOUND_MODE_TO_PRESET.get(sound_mode)
+        if preset is None or sound_mode not in self.sound_mode_list:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="unknown_sound_mode",
                 translation_placeholders={"sound_mode": sound_mode},
             )
-        await self.coordinator.api.set_eq_preset(preset)
+        await self.coordinator.async_set_eq_preset(preset)
 
     @devialet_command
     async def async_power_off(self) -> None:
@@ -382,8 +390,8 @@ class DevialetMediaPlayer(DevialetEntity, MediaPlayerEntity):
 
     @devialet_command
     async def async_set_eq_preset(self, preset: str) -> None:
-        """Service: select an EQ preset."""
-        await self.coordinator.api.set_eq_preset(preset)
+        """Service: select an EQ preset. Turns night mode off, which disables the EQ."""
+        await self.coordinator.async_set_eq_preset(preset)
 
     @devialet_command
     async def async_set_custom_eq(self, low: float, high: float) -> None:

@@ -5,7 +5,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import EQ_PRESETS
+from .const import EQ_PRESET_NIGHT, EQ_PRESETS
 from .coordinator import DevialetConfigEntry, DevialetCoordinator
 from .entity import DevialetEntity, devialet_command
 
@@ -63,17 +63,16 @@ class DevialetEqPresetSelect(DevialetEntity, SelectEntity):
         self._attr_options = [
             preset for preset in EQ_PRESETS if not available or preset in available
         ]
+        if coordinator.night_mode_supported:
+            self._attr_options.append(EQ_PRESET_NIGHT)
 
     @property
     def current_option(self) -> str | None:
-        """Return the current preset, or None while the equalizer is off."""
-        equalizer = self.coordinator.equalizer
-        if equalizer.get("enabled") is False:
-            return None
-        preset = equalizer.get("preset")
+        """Return the current preset, night in night mode, or None while the EQ is off."""
+        preset = self.coordinator.eq_preset
         return preset if preset in self.options else None
 
     @devialet_command
     async def async_select_option(self, option: str) -> None:
-        """Select a preset."""
-        await self.coordinator.api.set_eq_preset(option)
+        """Select a preset or night mode."""
+        await self.coordinator.async_set_eq_preset(option)

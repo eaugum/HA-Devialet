@@ -21,7 +21,10 @@
         "default": "mdi:import"
       },
       "eq_preset": {
-        "default": "mdi:equalizer"
+        "default": "mdi:equalizer",
+        "state": {
+          "night": "mdi:weather-night"
+        }
       }
     },
     "sensor": {
