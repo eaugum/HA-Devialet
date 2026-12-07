@@ -16,7 +16,7 @@ Control a Devialet speaker (such as Phantom I or Phantom II) from Home Assistant
 - Announcements and text-to-speech: the speaker plays the message, then goes back to Optical if that was playing
 - Night mode switch, if the speaker supports it
 - Reboot and Power off buttons on the device page, under Configuration (Reboot requires DOS 2.16 or newer)
-- Sensors for playback state and stream info (codec and lossless)
+- Sensors for playback state, and diagnostic sensors for the stream (codec, sample rate, bit depth, channels)
 - Speakers that can't be reached show as unavailable
 - Speakers are discovered on the network, and a new IP address is picked up automatically
 
@@ -64,9 +64,9 @@ The speaker pushes changes to Home Assistant, so they show up right away. While 
 | `button.<name>_reboot` | Under Configuration. Only created on DOS 2.16 or newer. |
 | `button.<name>_power_off` | Under Configuration. Powers off the system. |
 | `sensor.<name>_playback_state` | `playing`, `paused`, … |
-| `sensor.<name>_stream_info` | Codec, e.g. `aac` or `flac (Lossless)`. |
-| `sensor.<name>_sample_rate`, `_bit_depth`, `_channels` | Stream details, under Diagnostic. Disabled by default; unknown for sources that don't report them. |
 | `sensor.<name>_volume`, `_artist`, `_track`, `_album` | Duplicates of the media player attributes. Disabled by default for new installs. |
+| `sensor.<name>_codec` | Codec, e.g. `aac` or `flac (Lossless)`, under Diagnostic. Older installs keep the ID `sensor.<name>_stream_info`. |
+| `sensor.<name>_sample_rate`, `_bit_depth`, `_channels` | Stream details, under Diagnostic. Disabled by default; unknown for sources that don't report them. |
 
 The media player also has these attributes: `firmware_version`, `reboot_supported`, `eq_preset`, `eq_low`, `eq_high`, `audio_codec`, `audio_lossless`, `source_device` and `local_ip`.
 

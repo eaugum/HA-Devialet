@@ -84,9 +84,36 @@ class DevialetSensorDescription(SensorEntityDescription):
     attrs_fn: Callable[[dict[str, Any] | None], dict[str, Any]] | None = None
 
 
-# The volume and track sensors repeat what the media player shows, so they
-# are disabled by default for new installs. Existing entities keep their state.
+# Listed in the order a dashboard shows them. Sensors: what is playing.
+# Diagnostic: the technical details of the stream. The track and volume
+# sensors repeat what the media player shows, so they are disabled by default
+# for new installs; so are the stream details apart from the codec.
+# Existing entities keep their state.
 SENSORS: tuple[DevialetSensorDescription, ...] = (
+    DevialetSensorDescription(
+        key="playback_state",
+        translation_key="playback_state",
+        value_fn=lambda data: _section(data, "playback").get("playingState"),
+        attrs_fn=_playback_attrs,
+    ),
+    DevialetSensorDescription(
+        key="track",
+        translation_key="track",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _metadata(data, "title"),
+    ),
+    DevialetSensorDescription(
+        key="artist",
+        translation_key="artist",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _metadata(data, "artist"),
+    ),
+    DevialetSensorDescription(
+        key="album",
+        translation_key="album",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: _metadata(data, "album"),
+    ),
     DevialetSensorDescription(
         key="volume",
         translation_key="volume",
@@ -96,32 +123,9 @@ SENSORS: tuple[DevialetSensorDescription, ...] = (
         value_fn=lambda data: _section(data, "volume").get("volume"),
     ),
     DevialetSensorDescription(
-        key="playback_state",
-        translation_key="playback_state",
-        value_fn=lambda data: _section(data, "playback").get("playingState"),
-        attrs_fn=_playback_attrs,
-    ),
-    DevialetSensorDescription(
-        key="artist",
-        translation_key="artist",
-        entity_registry_enabled_default=False,
-        value_fn=lambda data: _metadata(data, "artist"),
-    ),
-    DevialetSensorDescription(
-        key="track",
-        translation_key="track",
-        entity_registry_enabled_default=False,
-        value_fn=lambda data: _metadata(data, "title"),
-    ),
-    DevialetSensorDescription(
-        key="album",
-        translation_key="album",
-        entity_registry_enabled_default=False,
-        value_fn=lambda data: _metadata(data, "album"),
-    ),
-    DevialetSensorDescription(
         key="stream_info",
         translation_key="stream_info",
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_stream_value,
         attrs_fn=_stream_attrs,
     ),

@@ -41,7 +41,7 @@
         "default": "mdi:album"
       },
       "stream_info": {
-        "default": "mdi:information-outline"
+        "default": "mdi:music-box-outline"
       },
       "sample_rate": {
         "default": "mdi:sine-wave"

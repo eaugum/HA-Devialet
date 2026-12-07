@@ -93,7 +93,7 @@ async def test_setup_creates_entities(
         assert hass.states.get(entity_id).attributes["friendly_name"] == name
         assert registry.async_get(entity_id).entity_category is EntityCategory.CONFIG
     assert hass.states.get("sensor.living_room_playback_state").state == "playing"
-    assert hass.states.get("sensor.living_room_stream_info").state == "aac"
+    assert hass.states.get("sensor.living_room_codec").state == "aac"
 
 
 async def test_unique_ids_are_unchanged(

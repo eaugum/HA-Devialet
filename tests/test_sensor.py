@@ -36,6 +36,16 @@ async def test_stream_details_are_hidden_diagnostics(
         assert entry.entity_category is EntityCategory.DIAGNOSTIC
 
 
+async def test_codec_is_a_visible_diagnostic(
+    hass: HomeAssistant, aioclient_mock, config_entry, device_state
+) -> None:
+    """The codec sits with the other stream details, but is on by default."""
+    await _setup(hass, aioclient_mock, config_entry, device_state)
+    entry = er.async_get(hass).async_get("sensor.living_room_codec")
+    assert entry.disabled_by is None
+    assert entry.entity_category is EntityCategory.DIAGNOSTIC
+
+
 async def test_stream_details(
     hass: HomeAssistant, aioclient_mock, config_entry, device_state
 ) -> None:
